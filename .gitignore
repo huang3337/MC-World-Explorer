@@ -60,6 +60,8 @@ docs/superpowers/
 # 本地 JavaFX 评审稿、候选截图与试验样式
 /docs/JAVAFX_VISUAL_PLAN.md
 /docs/assets/javafx-visual/
+# 本地版本临时规划文档
+/docs/progress/V*-PLAN.md
 *.tmp
 *.bak
 *.swp

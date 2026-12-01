@@ -4,7 +4,7 @@
 
 | 位置 | 内容 |
 |---|---|
-| `sdk/src/main/java` | `:mc-world-explorer-sdk` 无 UI 核心库：`sdk` 高层门面与 OBJ/PNG 导出器、`world`/`nbt`/`region` 存档读取、`storage` 便携存储、`preview`/`map` 二维地图、非 LWJGL 的 `viewer` 与 `voxel/{data,io,mesh,resource}` |
+| `sdk/src/main/java` | `:mc-world-explorer-sdk` 无 UI 核心库：`sdk` 高层门面、导出公共抽象层与 OBJ/PNG 导出器、`world`/`nbt`/`region` 存档读取、`storage` 便携存储、`preview`/`map` 二维地图、非 LWJGL 的 `viewer` 与 `voxel/{data,io,mesh,resource}` |
 | `sdk/src/main/resources` | 标准资源协议数据（`model-protocols/`、`vanilla-protocol/`）与构建元数据 `/mcwe-build.properties` |
 | `sdk/src/test/java` | SDK 门面、OBJ 烘焙导出、零 UI/GL 纯净度契约与核心解析自动回归测试 |
 | `app/src/main/java` | `:mc-world-explorer-app` 桌面应用：`Launcher`、`App`、`ClientRuntime`、`WindowsGraphics`、`ui` 主界面、`update` 双源检查更新、`viewer/lwjgl`、`voxel/render/lwjgl` 及隔离验证入口 `experimental` |
@@ -16,4 +16,4 @@
 
 `experimental/v04/v05` 仍保留在 `app/` 下的独立验证启动入口，不是专用 Mod 插件，也不由正式主界面调用。
 
-Gradle 编译目录由 `build.gradle` 指定（现行输出树位于 `build/core-0.8.1/`，SDK 分发汇总位于 `build/core-0.8.1/sdk-dist/`）。Windows 打包默认输出到 `build/windows-package/`，用法见[发布说明](docs/RELEASING.md)。`build/` 下的测量记录和测试应用均为本地产物。`config/`、`cache/`、`logs/` 和 `exports/` 保存便携运行数据，`MC/` 存放本机测试存档。
+Gradle 编译目录由 `build.gradle` 指定（现行输出树位于 `build/core-0.8.2/`，SDK 分发汇总位于 `build/core-0.8.2/sdk-dist/`）。Windows 打包默认输出到 `build/windows-package/`，用法见[发布说明](docs/RELEASING.md)。`build/` 下的测量记录和测试应用均为本地产物。`config/`、`cache/`、`logs/` 和 `exports/` 保存便携运行数据，`MC/` 存放本机测试存档。

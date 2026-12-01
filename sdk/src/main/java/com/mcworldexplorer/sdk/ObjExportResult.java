@@ -1,6 +1,7 @@
 package com.mcworldexplorer.sdk;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -20,7 +21,7 @@ public record ObjExportResult(
         Optional<Path> textureFile,
         int vertexCount,
         int faceCount,
-        int materialCount) {
+        int materialCount) implements SceneExportResult {
     public ObjExportResult {
         Objects.requireNonNull(objFile, "objFile");
         Objects.requireNonNull(mtlFile, "mtlFile");
@@ -28,5 +29,25 @@ public record ObjExportResult(
         if (vertexCount < 0 || faceCount < 0 || materialCount < 0) {
             throw new IllegalArgumentException("export counts must not be negative");
         }
+    }
+
+    @Override
+    public SceneExportFormat format() {
+        return SceneExportFormat.WAVEFRONT_OBJ;
+    }
+
+    @Override
+    public Path primaryFile() {
+        return objFile;
+    }
+
+    @Override
+    public List<Path> auxiliaryFiles() {
+        return textureFile.isPresent() ? List.of(mtlFile, textureFile.get()) : List.of(mtlFile);
+    }
+
+    @Override
+    public Optional<Path> metadataFile() {
+        return Optional.empty();
     }
 }

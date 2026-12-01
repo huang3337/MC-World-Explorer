@@ -12,6 +12,6 @@
 
 ## 后续单独立项方向
 
-- **无 UI 开发者核心库后续演进**：`0.8.1` 已按 [DECISION-025](../decisions/DECISION-025.md) 完成 `:mc-world-explorer-sdk` 物理拆分与 Wavefront OBJ / 二维 PNG 导出门面（回应 GitHub Issue #1），不包含 `0.7.4` 已退出的专用 Mod 协议或插件生成器；更多三维交换格式（如 glTF）留待后续按实际反馈评估。
-- **历史版本默认状态表**：1.13–1.19.4 热门长期版本的 `block-defaults.tsv` 默认属性表补充留待单独立项评估。
+- **无 UI 开发者核心库后续演进**：`0.8.1` 已按 [DECISION-025](../decisions/DECISION-025.md) 完成 `:mc-world-explorer-sdk` 物理拆分与 Wavefront OBJ / 二维 PNG 导出门面（回应 GitHub Issue #1）；`0.8.2` 已抽离 `SceneExporter` / `SceneExportOptions` / `SceneExportResult` 与 `*.export.json` 公共导出底座，为 `0.9.0` 扩展 `glTF 2.0` / `.glb` 多格式三维导出、分块/分方块类型粒度与纹理导出模式做好准备，不包含 `0.7.4` 已退出的专用 Mod 协议或插件生成器。
+- **历史版本默认状态表与真机复核**：`0.8.2` 已补齐 `1.13–1.19.4` 全部 27 个正式版 `block-defaults.tsv` 默认属性数据（现共覆盖 59 个版本）并通过自动化单测覆盖；`1.8–1.19.4` 真实客户端样本的三维窗口现场复核仍留待具备对应客户端环境时执行。
 - **存档与功能扩展**：完整存档管理、实体统计、全图导出及主动编辑模式留待单独立项。Java 主线读取已保存区块；生成未探索区块需要运行世界生成器，仍处于可行性讨论阶段。现行工作范围见[当前状态](CURRENT.md)。

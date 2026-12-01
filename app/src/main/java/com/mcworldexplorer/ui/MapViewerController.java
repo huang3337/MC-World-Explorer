@@ -1081,7 +1081,7 @@ public final class MapViewerController {
         var dialog=new javafx.scene.control.Dialog<Void>();dialog.setTitle("资源与插件");dialog.initOwner(viewportHost.getScene().getWindow());dialog.setResizable(true);
         resourceSettingsPane=new ResourceSettingsPane(modelPlugins,modelPluginSelection.enabled(),new ResourceSettingsPane.Host(){
             public String world(){return world==null?"尚未选择存档":world.getLevelName();}
-            public String version(){return world==null?"—":world.getVersionName();}
+            public String version(){return world==null?"—":MainController.displayVersion(world.getVersionName());}
             public String client(){return viewerResourcePath==null?"自动查找或使用简化颜色":viewerResourcePath.toString();}
             public String instance(){return viewerResourceInstance==null?"随存档自动查找":viewerResourceInstance.toString();}
             public String status(){return world==null?"选择存档后可设置对应资源；模型适配设置可直接调整。":viewerTaskRunning?"正在生成预览，完成后可更改设置。":cacheMaintenanceInProgress?"正在清理缓存，完成后可更改设置。":viewerResourceLookup!=null?"正在查找或校验资源…":viewerSelectionLabel.getText();}
@@ -1235,7 +1235,7 @@ public final class MapViewerController {
             updateViewerAreaList(List.of());
             viewport.invalidateViewerLoadedSelection();
         }
-        viewerTextureMenu.setText(path == null ? "纹理：简化颜色" : "纹理：原版 " + world.getVersionName());
+        viewerTextureMenu.setText(path == null ? "纹理：简化颜色" : "纹理：原版 " + MainController.displayVersion(world.getVersionName()));
         viewerTextureMenu.setTooltip(new Tooltip(path == null ? "所有方块使用简化颜色"
                 : path + "\n生成时校验资源；按选区实际状态解析；按通用模型与可用存档颜色生成；未支持内容会给出诊断。"));
         if (viewerLockedSelection != null) viewerConfirmButton.setText("生成三维预览");

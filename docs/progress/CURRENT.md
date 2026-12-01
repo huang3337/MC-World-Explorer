@@ -1,14 +1,16 @@
 # 当前状态
 
-更新于 2026-11-27。本页记录 Java 主线的源码、发布、验证与下一步。分轮实测见[0.8.1 记录](V0.8.1.md)、[0.8.0 记录](V0.8.0.md)、[0.7.9 记录](V0.7.9.md)、[0.7.8 记录](V0.7.8.md)、[0.7.7 记录](V0.7.7.md)、[0.7.6 记录](V0.7.6.md)与[0.7.5 记录](V0.7.5.md)，归档问题见[审查索引](../issues/ISSUE_INDEX.md)。
+更新于 2026-12-01。本页记录 Java 主线的源码、发布、验证与下一步。分轮实测见[0.8.2 记录](V0.8.2.md)、[0.8.1 记录](V0.8.1.md)、[0.8.0 记录](V0.8.0.md)、[0.7.9 记录](V0.7.9.md)、[0.7.8 记录](V0.7.8.md)、[0.7.7 记录](V0.7.7.md)、[0.7.6 记录](V0.7.6.md)与[0.7.5 记录](V0.7.5.md)，归档问题见[审查索引](../issues/ISSUE_INDEX.md)。
 
 | 项目 | 状态 |
 |---|---|
-| 当前源码 | **0.8.1**，Java 主线 `main` 与开发分支 `dev`（关联 GitHub Issue #1），标签 `v0.8.1`。采用 Gradle 物理双子模块（`:mc-world-explorer-sdk` + `:mc-world-explorer-app`，[DECISION-025](../decisions/DECISION-025.md)），构建输出位于 `build/core-0.8.1/`：SDK JAR（`mc-world-explorer-sdk-0.8.1.jar`，SHA-256 `59ddb4878e3b2153836ad346bd356515ab7d90a70b675cf5fa6f3d8d00444182`）与应用主 JAR（`MC-World-Explorer-0.8.1.jar`，SHA-256 `c34d34fa557361b5840a45d296881456a680448d7de74a06b8228cdb52593d04`）。新增无 UI 开发者 SDK（`com.mcworldexplorer.sdk`），支持只读存档读取、无客户端纯色三维场景与 `.obj`+`.mtl` 导出、带客户端资源 `0.8.0` 逐顶点群系着色/双层遮罩（含旋转与高分辨率遮罩）Porter-Duff 烘焙 `.obj`+`.mtl`+`_atlas.png` 导出、无头二维 PNG 导出与 GNU GPL v3.0 Maven / JitPack 发布。[0.8.1 验证记录](V0.8.1.md) · [SDK 使用指南](../SDK_GUIDE.md) |
-| 最新正式发行 | **0.8.1**，Java 主线 `main`，标签 `v0.8.1`。Windows x64 便携包 `MC-World-Explorer-0.8.1-windows-x64.zip`（43,683,919 字节，SHA-256 `4ca31718e4479c725f53d032a2c3e2404cf9739c093d48037cfcea9f551727f6`）与独立 SDK 构件（`mc-world-explorer-sdk-0.8.1.jar` / `-sources.jar` / `-javadoc.jar`），合并交付 0.8.0 GPU 顶点群系着色与双层遮罩合成管线升级及 0.8.1 无 UI 开发者 SDK。[GitHub Release](https://github.com/huang3337/MC-World-Explorer/releases/tag/v0.8.1) · [Gitee Release](https://gitee.com/huang3337/MC-World-Explorer/releases/latest) · [0.8.1 版本说明](../releases/V0.8.1.md) · [包指纹与核验](V0.8.1.md#windows-package) |
+| 当前源码 | **0.8.2**，Java 主线 `main` 与开发分支 `dev`（历史收口版本，不单独发布新 Release 或标签）。采用 Gradle 物理双子模块（`:mc-world-explorer-sdk` + `:mc-world-explorer-app`，[DECISION-025](../decisions/DECISION-025.md)），构建输出位于 `build/core-0.8.2/`：SDK JAR（`mc-world-explorer-sdk-0.8.2.jar`，SHA-256 `dc00a796986a9d6f880cb06fd04fae1580e292df6d3bfc4a53423be791b227c1`）与应用主 JAR（`MC-World-Explorer-0.8.2.jar`，SHA-256 `394edae0137d6cd88df890e71af02b4d026ade7c45ac749bf33f2f30a4e51901`）。完成 `v0.8.1` 云端 JitPack 远程拉取核验、补齐 `1.13–1.19.4` 全部 27 个版本默认方块属性表（`block-defaults.tsv` 共 59 个版本 / 285 条记录）、在 `com.mcworldexplorer.sdk` 抽离统一导出公共抽象层（`SceneExporter` / `SceneExportOptions` / `SceneExportResult` / `ExportOriginMode` / `ExportMetadataWriter` 的 `*.export.json` sidecar），并优化桌面端 `<1.9` 版本显示（UI 展示为 `1.9 以前`）及主窗口缩窄闪烁修复。[0.8.2 验证记录](V0.8.2.md) · [SDK 使用指南](../SDK_GUIDE.md) |
+| 最新正式发行 | **0.8.1**，Java 主线 `main`，标签 `v0.8.1`（`0.8.2` 仅作源码收口，不发布新 Release）。Windows x64 便携包 `MC-World-Explorer-0.8.1-windows-x64.zip`（43,683,919 字节，SHA-256 `4ca31718e4479c725f53d032a2c3e2404cf9739c093d48037cfcea9f551727f6`）与独立 SDK 构件（`mc-world-explorer-sdk-0.8.1.jar` / `-sources.jar` / `-javadoc.jar`），合并交付 0.8.0 GPU 顶点群系着色与双层遮罩合成管线升级及 0.8.1 无 UI 开发者 SDK。[GitHub Release](https://github.com/huang3337/MC-World-Explorer/releases/tag/v0.8.1) · [Gitee Release](https://gitee.com/huang3337/MC-World-Explorer/releases/latest) · [0.8.1 版本说明](../releases/V0.8.1.md) · [包指纹与核验](V0.8.1.md#windows-package) |
 | 范围 | 只读浏览已保存区块。1.13+ 存档支持二维地图与标准三维资源解析（含 1.13–1.19.2 旧版群系与近似着色回退，0.8.0 起采用 GPU 顶点群系着色与双层遮罩合成）；1.6.1–1.12.2 预扁平化存档支持二维完整地图、旧版客户端/实例只读三维纹理（1.8–1.12.2 JSON/Forge V1 与 1.6.1–1.7.10 原版静态几何贴图）及缺失资源时简化颜色底座回退；1.2.1–1.5.2 存档使用三维简化颜色底座。设置页可调整二维渲染、JVM 最大堆、扫描并发与三维缓存。[设置说明](../FAQ.md#render-settings) · [资源解析范围](../MODEL_PROTOCOL_CAPABILITIES.md) |
 
 ## 已验证
+
+- **历史收口与导出公共抽象层（0.8.2）。** 完成 `v0.8.1` 云端 JitPack 远程拉取核验（确认单构件坐标 `com.github.huang3337:MC-World-Explorer:v0.8.1`，零 JavaFX/LWJGL 传递依赖并在无 UI 环境下完成真实 `1.21.5` 存档 OBJ/PNG 导出）、补齐 `1.13–1.19.4` 全部 27 个版本 `block-defaults.tsv` 默认方块属性并刷新 `VoxelPreviewCoordinator.RENDER_VERSION`（`"v082-defaults-1"`）、在 `com.mcworldexplorer.sdk` 抽离 `SceneExporter` / `SceneExportOptions` / `SceneExportResult` / `ExportOriginMode` / `ExportStaging` / `ExportMetadataWriter`（`*.export.json` sidecar，`WavefrontObjExporter` 保持静态向后兼容且 `0.9.0` 预留选项 fail-fast），以及优化桌面端 `<1.9` 版本 UI 显示（`"1.9 以前"`）和主窗口缩窄闪烁修复（`MapToolbar.computePrefHeight` + `MapViewport` 画布宽高去重）。离线回归 177 套共 **821** 项中 **712** 项通过（SDK 586 + App 126）、**109** 项按条件跳过（SDK 61 + App 48）、0 失败；`verifyCoreIsolation`、`javadoc`、`sourcesJar`、`publishToMavenLocal`、`assembleSdkDist` 与 `prepareWindowsClient` 全部通过；桌面端实机确认缩窗不再闪烁且 1.7.10 存档版本摘要正常显示 `1.9 以前`，4 项代码审查修复已归档。[0.8.2 验证记录](V0.8.2.md#regression)
 
 - **物理双模块拆分与无 UI 开发者 SDK（0.8.1）。** 覆盖 `:mc-world-explorer-sdk` 与 `:mc-world-explorer-app` 物理拆分、`/mcwe-build.properties` 单一元数据归属、`WorldExplorerSdk` / `McWorld` / `SceneBuildRequest` / `MapRenderRequest` / `WavefrontObjExporter` / `ObjExportResult` 全链路回归（合成 Anvil 存档只读校验、无客户端纯色 `.obj`+`.mtl` 导出、带群系着色与高分辨率/旋转双层遮罩 Porter-Duff 烘焙 `_atlas.png` 与翻转 OBJ V 轴校验、临时文件原子替换与取消清理、无头二维 PNG 导出、符号链接与路径穿越防护、极端负坐标越界拦截）、`SdkPurityContractTest` 零桌面端/OpenGL 类路径与字节码契约及 GPL v3.0 POM 许可证校验、Windows x64 便携包 `jpackage` 构建与 6 项代码审查修复归档。离线回归 175 套共 811 项中 **702** 项通过（SDK 578 + App 124）、**109** 项按条件跳过（SDK 61 + App 48）、0 失败；`javadoc`、`sourcesJar`、`publishToMavenLocal`、`assembleSdkDist`、`prepareWindowsClient` 与 `verifyCoreIsolation` 全部通过。[0.8.1 验证记录](V0.8.1.md#regression) · [包指纹与核验](V0.8.1.md#windows-package)
 
@@ -29,9 +31,9 @@
 
 ## 剩余边界与下一步
 
-- 0.8.1 已完成双模块拆分、无 UI 开发者 SDK、六维审查修复、全量离线自动化验证、独立 SDK 分发构件与 Windows x64 便携包构建；云端 JitPack 远程拉取留待 `v0.8.1` 标签公开后核验。
+- **0.8.2 收口定位**：本期仅作 `main` 分支源码收口，不发布 `v0.8.2` 标签与 Windows 便携包（最新正式发行保持 `0.8.1`）；下一步推进 `0.9.0` 开发，基于 `0.8.2` 抽离的 `SceneExporter` 公共抽象层扩展多格式三维导出（如 `glTF 2.0` / `.glb`）与导出粒度/纹理模式。
 - 0.8.0 已完成六维代码审查、全量离线自动化回归与隐藏窗口 OpenGL 3.3 像素读回验证；尚未单独记录本机多群系大选区原生三维窗口人工目视验收。[后续范围](DEFERRED_WORK.md)
-- 0.7.8 已通过本机 1.7.10 Forge 实例自动化只读三维纹理验证；0.7.7 与 0.7.8 尚未执行 1.8–1.19.4 真实客户端样本现场复核与原生窗口人工验收，`block-defaults.tsv` 历史数据版本补充留待后续评估。[后续范围](DEFERRED_WORK.md)
-- 存档库、命名地点、连线、PNG 导出和浅深主题已有人工检查。窄窗口工具栏收纳与详情动效有本地布局检查，尚无该次联动调整的人工结论。
+- `0.8.2` 已补齐 `1.13–1.19.4` 全量 27 个正式版 `block-defaults.tsv` 默认方块属性并通过自动化单测覆盖，`0.7.8` 已通过本机 1.7.10 Forge 实例自动化只读三维纹理验证；`1.8–1.19.4` 真实客户端样本的三维窗口现场复核仍留待具备对应客户端环境时执行。[后续范围](DEFERRED_WORK.md)
+- 存档库、命名地点、连线、PNG 导出、浅深主题、工具栏窄窗口缩窗稳定性与 `<1.9` 版本显示已确认；未修改的历史细节联动布局保持既有记录边界。
 - 11 月 12 日固定 S/M/L 指标的未达项保留在版本记录。
 - 爱发电赞助入口属于后续意向，未实现；游戏外生成未探索区块仅作可行性讨论。[后续范围](DEFERRED_WORK.md)

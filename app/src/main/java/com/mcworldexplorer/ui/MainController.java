@@ -1,5 +1,6 @@
 package com.mcworldexplorer.ui;
 
+import com.mcworldexplorer.nbt.LevelDatReader;
 import com.mcworldexplorer.preview.DimensionHeightRange;
 import com.mcworldexplorer.preview.PreviewGenerationResult;
 import com.mcworldexplorer.preview.PreviewLayer;
@@ -677,6 +678,16 @@ public class MainController {
         startWorldScan();
     }
 
+    static String displayVersion(String versionName) {
+        if (versionName == null || versionName.isBlank() || "Unknown".equals(versionName)) {
+            return UNKNOWN;
+        }
+        if (LevelDatReader.LEGACY_PRE_1_9_VERSION.equals(versionName)) {
+            return "1.9 以前";
+        }
+        return versionName;
+    }
+
     private void showWorldDetails(WorldInfo info) {
         if (info == null) {
             clearDetails();
@@ -684,7 +695,7 @@ public class MainController {
         }
         worldNameLabel.setText(info.getLevelName());
         worldNameLabel.setTooltip(new Tooltip(info.getLevelName()));
-        String version = "Unknown".equals(info.getVersionName()) ? UNKNOWN : info.getVersionName();
+        String version = displayVersion(info.getVersionName());
         versionLabel.setText(version);
         String folder = folderName(info);
         String summary = version + " · " + (info.isParsed() ? "只读浏览" : PARSE_FAILED);

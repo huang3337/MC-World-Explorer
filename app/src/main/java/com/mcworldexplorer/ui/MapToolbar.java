@@ -25,22 +25,71 @@ public final class MapToolbar extends FlowPane {
     }
 
     @Override
+    protected double computePrefHeight(double forWidth) {
+        if (resources != null && forWidth >= 0) {
+            double availableWidth = snapSizeX(forWidth);
+            double fullWidth = measureFullWidth();
+            if (fullWidth <= availableWidth) {
+                return singleRowHeight(true);
+            }
+            double compactWidth = fullWidth - snapSizeX(resources.prefWidth(-1)) - snapSpaceX(getHgap());
+            double maxShrink = Math.max(0,
+                    snapSizeX(expandedDimensionWidth) - snapSizeX(Math.max(0, dimension.getMinWidth())));
+            if (compactWidth - maxShrink <= availableWidth) {
+                return singleRowHeight(false);
+            }
+        }
+        return super.computePrefHeight(forWidth);
+    }
+
+    @Override
     protected void layoutChildren() {
         if (resources != null) {
-            double fullWidth = snappedLeftInset() + snappedRightInset();
-            for (Node control : getChildren()) {
-                // Include the hidden button so widening the window restores it.
-                fullWidth += snapSizeX(control.prefWidth(-1));
+            double availableWidth = getWidth();
+            double fullWidth = measureFullWidth();
+            boolean fits = fullWidth <= availableWidth;
+            if (!fits && resources.isFocused()) {
+                tools.requestFocus();
             }
-            fullWidth += (getChildren().size() - 1) * snapSpaceX(getHgap());
-            fullWidth += snapSizeX(expandedDimensionWidth) - snapSizeX(dimension.getPrefWidth());
-            boolean fits = fullWidth <= getWidth();
-            if (!fits && resources.isFocused()) tools.requestFocus();
-            resources.setVisible(fits);
-            double compactWidth = fullWidth - snapSizeX(resources.prefWidth(-1)) - snapSpaceX(getHgap());
-            double shortage = Math.max(0, compactWidth - getWidth());
-            dimension.setPrefWidth(Math.max(dimension.getMinWidth(), expandedDimensionWidth - Math.ceil(shortage)));
+            if (resources.isVisible() != fits) {
+                resources.setVisible(fits);
+            }
+            double targetDimensionWidth;
+            if (fits) {
+                targetDimensionWidth = expandedDimensionWidth;
+            } else {
+                double compactWidth = fullWidth - snapSizeX(resources.prefWidth(-1)) - snapSpaceX(getHgap());
+                double shortage = Math.max(0, compactWidth - availableWidth);
+                targetDimensionWidth = Math.max(
+                        dimension.getMinWidth(),
+                        expandedDimensionWidth - Math.ceil(shortage));
+            }
+            if (dimension.getPrefWidth() != targetDimensionWidth) {
+                dimension.setPrefWidth(targetDimensionWidth);
+            }
         }
         super.layoutChildren();
+    }
+
+    private double measureFullWidth() {
+        double fullWidth = snappedLeftInset() + snappedRightInset();
+        for (Node control : getChildren()) {
+            // Include the hidden button so widening the window restores it.
+            fullWidth += snapSizeX(control.prefWidth(-1));
+        }
+        fullWidth += Math.max(0, getChildren().size() - 1) * snapSpaceX(getHgap());
+        fullWidth += snapSizeX(expandedDimensionWidth) - snapSizeX(dimension.getPrefWidth());
+        return fullWidth;
+    }
+
+    private double singleRowHeight(boolean includeResources) {
+        double maxControlHeight = 0;
+        for (Node control : getChildren()) {
+            if (control == resources && !includeResources) {
+                continue;
+            }
+            maxControlHeight = Math.max(maxControlHeight, snapSizeY(control.prefHeight(-1)));
+        }
+        return snappedTopInset() + maxControlHeight + snappedBottomInset();
     }
 }

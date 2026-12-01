@@ -1,9 +1,10 @@
 # Issue 编号登记与记录索引
 
-更新于 2026-11-27。按源文件名排序，同一前缀内编号递增。
+更新于 2026-12-01。按源文件名排序，同一前缀内编号递增。
 
 ## 对齐结果
 
+- 2026-12-01，0.8.2 历史收口、导出公共抽象层与桌面端缩窗修复审查的 4 项问题已修复归档，1 项高、2 项中、1 项低。现有 161 个前缀、268 个已用编号，其中 177 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-11-27，0.8.1 物理双模块拆分与无 UI 开发者 SDK 审查的 6 项问题已修复归档，1 项严重、4 项高、1 项中。现有 159 个前缀、264 个已用编号，其中 173 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-11-26，0.8.0 GPU 顶点群系着色与双层共面遮罩管线审查的 4 项问题已修复归档，3 项高、1 项中。现有 156 个前缀、258 个已用编号，其中 167 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-11-26，0.7.9 双源检查更新、软件内模态遮罩与旧版数据导入审查的 7 项问题已修复归档，5 项高、2 项中。现有 156 个前缀、254 个已用编号，其中 163 个有正文或最终条目，91 个历史缺失编号继续占用。
@@ -62,6 +63,7 @@
 | `ClientResourceLocator.java` | `CLIENTLOC` | 001 | `ISSUE-CLIENTLOC-001` | `ISSUE-CLIENTLOC-002` | [V0.7.8：001](resolved/V0.7.8/ClientResourceLocator.java.md) |
 | `CoreIsolationTest.java` | `COREISOLATIONTEST` | — | — | `ISSUE-COREISOLATIONTEST-001` | 尚未登记问题 |
 | `DimensionHeightResolver.java` | `HEIGHT` | 001,002 | `ISSUE-HEIGHT-002` | `ISSUE-HEIGHT-003` | [V0.2.1：001–002](resolved/V0.2.1/DimensionHeightResolver.java.md) |
+| `ExportMetadataWriter.java` | `EXPMETA` | 001 | `ISSUE-EXPMETA-001` | `ISSUE-EXPMETA-002` | [V0.8.2：001](resolved/V0.8.2/ExportMetadataWriter.java.md) |
 | `ExternalModelPlugin.java` | `EXTERNALMODELPLUGIN` | 001 | `ISSUE-EXTERNALMODELPLUGIN-001` | `ISSUE-EXTERNALMODELPLUGIN-002` | [V0.7.4：001](resolved/V0.7.4/REVIEW_SUMMARY.md) |
 | `ExternalModelPluginPackage.java` | `EXTERNALMODELPLUGINPACKAGE` | — | — | `ISSUE-EXTERNALMODELPLUGINPACKAGE-001` | 尚未登记问题 |
 | `ExternalModelPluginPackageTest.java` | `EXTERNALMODELPLUGINPACKAGETEST` | — | — | `ISSUE-EXTERNALMODELPLUGINPACKAGETEST-001` | 尚未登记问题 |
@@ -93,8 +95,9 @@
 | `MapTileRenderer.java` | `MAPTILERENDER` | 001 | `ISSUE-MAPTILERENDER-001` | `ISSUE-MAPTILERENDER-002` | [V0.7.5：001](resolved/V0.7.5/MapTileRenderer.java.md) |
 | `MapTileScheduler.java` | `MAPSCHED` | 001,002 | `ISSUE-MAPSCHED-002` | `ISSUE-MAPSCHED-003` | [V0.3：001–002](resolved/V0.3/MapTileScheduler.java.md) |
 | `MapTileService.java` | `MAPSERVICE` | 001 | `ISSUE-MAPSERVICE-001` | `ISSUE-MAPSERVICE-002` | [V0.3：001](resolved/V0.3/MapTileService.java.md) |
+| `MapToolbar.java` | `MAPTOOLBAR` | 001 | `ISSUE-MAPTOOLBAR-001` | `ISSUE-MAPTOOLBAR-002` | [V0.8.2：001](resolved/V0.8.2/MapToolbar.java.md) |
 | `MapViewerController.java` | `MAPVIEW` | 001,002,003,004,005,006,007,008,009 | `ISSUE-MAPVIEW-009` | `ISSUE-MAPVIEW-010` | [V0.7.5：009](resolved/V0.7.5/MapViewerController.java.md)； [V0.3：001–002](resolved/V0.3/MapViewerController.java.md)；[V0.3.1：003](resolved/V0.3.1/MapViewerController.java.md)；[V0.7.1：004](resolved/V0.7.1/MapViewerController.java.md)；[V0.7.3：005](resolved/V0.7.3/MapViewerController.java.md)；[V0.7.4：008](resolved/V0.7.4/REVIEW_SUMMARY.md)；[正文缺失登记](#缺失正文登记) |
-| `MapViewport.java` | `VIEWPORT` | 001,002,003 | `ISSUE-VIEWPORT-003` | `ISSUE-VIEWPORT-004` | [V0.3：001–002](resolved/V0.3/MapViewport.java.md)；[V0.7.4：003](resolved/V0.7.4/REVIEW_SUMMARY.md) |
+| `MapViewport.java` | `VIEWPORT` | 001,002,003,004 | `ISSUE-VIEWPORT-004` | `ISSUE-VIEWPORT-005` | [V0.8.2：004](resolved/V0.8.2/MapViewport.java.md)；[V0.3：001–002](resolved/V0.3/MapViewport.java.md)；[V0.7.4：003](resolved/V0.7.4/REVIEW_SUMMARY.md) |
 | `McWorld.java` | `MCWORLD` | 001 | `ISSUE-MCWORLD-001` | `ISSUE-MCWORLD-002` | [V0.8.1：001](resolved/V0.8.1/McWorld.java.md) |
 | `MeshBatch.java` | `V05-BATCH` | 001,002 | `ISSUE-V05-BATCH-002` | `ISSUE-V05-BATCH-003` | [V0.8.0：002](resolved/V0.8.0/MeshBatch.java.md)；[V0.5：001](resolved/V0.5/MeshBatch.java.md) |
 | `MeshWarning.java` | `MESHWARNING` | — | — | `ISSUE-MESHWARNING-001` | 尚未登记问题 |
@@ -178,7 +181,7 @@
 | `VoxelSceneSnapshot.java` | `SCENESNAP` | — | — | `ISSUE-SCENESNAP-001` | 尚未登记问题 |
 | `VoxelTargetIndex.java` | `TARGETIDX` | 001,002,003,004 | `ISSUE-TARGETIDX-004` | `ISSUE-TARGETIDX-005` | [V0.7.4：004](resolved/V0.7.4/REVIEW_SUMMARY.md)；[正文缺失登记](#缺失正文登记) |
 | `VoxelTargetIndexTest.java` | `TARGETTEST` | — | — | `ISSUE-TARGETTEST-001` | 尚未登记问题 |
-| `WavefrontObjExporter.java` | `OBJEXP` | 001 | `ISSUE-OBJEXP-001` | `ISSUE-OBJEXP-002` | [V0.8.1：001](resolved/V0.8.1/WavefrontObjExporter.java.md) |
+| `WavefrontObjExporter.java` | `OBJEXP` | 001,002 | `ISSUE-OBJEXP-002` | `ISSUE-OBJEXP-003` | [V0.8.2：002](resolved/V0.8.2/WavefrontObjExporter.java.md)；[V0.8.1：001](resolved/V0.8.1/WavefrontObjExporter.java.md) |
 | `WorkspaceAppearance.java` | `APPEARANCE` | 001 | `ISSUE-APPEARANCE-001` | `ISSUE-APPEARANCE-002` | [V0.7.9：001](resolved/V0.7.9/WorkspaceAppearance.java.md) |
 | `WorkspaceLayoutTest.java` | `WORKSPACETEST` | 001 | `ISSUE-WORKSPACETEST-001` | `ISSUE-WORKSPACETEST-002` | [V0.7.1：001](resolved/V0.7.1/WorkspaceLayoutTest.java.md) |
 | `WorldDataPacksTest.java` | `WORLDDATAPACKSTEST` | — | — | `ISSUE-WORLDDATAPACKSTEST-001` | 尚未登记问题 |

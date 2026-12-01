@@ -188,6 +188,67 @@ public final class McWorld {
     }
 
     /**
+     * Builds a 3D voxel scene and exports it using the default Wavefront OBJ exporter and given export options.
+     *
+     * @param request         scene build configuration
+     * @param outputDirectory target directory for exported files
+     * @param baseName        safe single-segment file stem without extension
+     * @param options         export configuration options
+     * @return export summary including primary, auxiliary, and optional metadata files
+     * @throws IOException if reading the world or writing output files fails
+     */
+    public SceneExportResult exportScene(
+            SceneBuildRequest request,
+            Path outputDirectory,
+            String baseName,
+            SceneExportOptions options) throws IOException {
+        return exportScene(request, outputDirectory, baseName, WavefrontObjExporter.instance(), options);
+    }
+
+    /**
+     * Builds a 3D voxel scene and exports it using the specified {@link SceneExporter} and {@link SceneExportOptions}.
+     *
+     * @param request         scene build configuration
+     * @param outputDirectory target directory for exported files
+     * @param baseName        safe single-segment file stem without extension
+     * @param exporter        target format exporter
+     * @param options         export configuration options
+     * @return export summary including primary, auxiliary, and optional metadata files
+     * @throws IOException if reading the world or writing output files fails
+     */
+    public SceneExportResult exportScene(
+            SceneBuildRequest request,
+            Path outputDirectory,
+            String baseName,
+            SceneExporter exporter,
+            SceneExportOptions options) throws IOException {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(outputDirectory, "outputDirectory");
+        Objects.requireNonNull(exporter, "exporter");
+        Objects.requireNonNull(options, "options");
+        ExportStaging.validateBaseName(baseName);
+        exporter.validateOptions(options);
+
+        WorldDimension targetDimension = dimension(request.dimensionId());
+        VoxelSceneSnapshot snapshot = buildScene(request);
+        if (exporter instanceof WavefrontObjExporter objExporter) {
+            String mcVersion = request.minecraftVersion().orElse(info.getVersionName());
+            ExportMetadataWriter.WorldContext worldContext = new ExportMetadataWriter.WorldContext(
+                    info.getLevelName(),
+                    targetDimension.id(),
+                    mcVersion);
+            return objExporter.exportWithContext(
+                    snapshot,
+                    outputDirectory,
+                    baseName,
+                    options,
+                    request.cancellation(),
+                    worldContext);
+        }
+        return exporter.exportScene(snapshot, outputDirectory, baseName, options, request.cancellation());
+    }
+
+    /**
      * Renders a headless 2D top-down map image directly from region files without writing any disk cache.
      *
      * @param request map rendering configuration

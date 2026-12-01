@@ -18,7 +18,7 @@
 .\gradlew.bat assembleSdkDist :mc-world-explorer-sdk:publishToMavenLocal
 ```
 
-- `build/core-0.8.1/sdk-dist/` 输出 `mc-world-explorer-sdk-<version>.jar`、`-sources.jar` 与 `-javadoc.jar`，可直接作为 GitHub/Gitee Release 附件分发。
+- `build/core-0.8.2/sdk-dist/` 输出 `mc-world-explorer-sdk-<version>.jar`、`-sources.jar` 与 `-javadoc.jar`，可直接作为 GitHub/Gitee Release 附件分发。
 - 仓库根目录 `jitpack.yml` 配置了 JDK 21 下的 `:mc-world-explorer-sdk:publishToMavenLocal -x test`，版本标签推送后即可由 JitPack 构建并供外部 Gradle/Maven 项目引用（用法见 [SDK 使用指南](SDK_GUIDE.md)）。
 
 ## Windows 包

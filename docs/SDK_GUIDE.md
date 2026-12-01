@@ -19,7 +19,7 @@
 
 ### 方式一：通过 JitPack 引入（Gradle / Maven）
 
-标签发布后可通过 JitPack 直接拉取 `:mc-world-explorer-sdk`（仓库根目录已提供 `jitpack.yml`）：
+已发布版本标签可通过 JitPack 直接拉取 `:mc-world-explorer-sdk`（仓库根目录已提供 `jitpack.yml`，以下示例以已发布的 `v0.8.1` 正式标签为例）：
 
 **Gradle（Groovy DSL）：**
 
@@ -30,7 +30,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.huang3337.MC-World-Explorer:mc-world-explorer-sdk:v0.8.1'
+    implementation 'com.github.huang3337:MC-World-Explorer:v0.8.1'
 }
 ```
 
@@ -46,12 +46,14 @@ dependencies {
 
 <dependencies>
     <dependency>
-        <groupId>com.github.huang3337.MC-World-Explorer</groupId>
-        <artifactId>mc-world-explorer-sdk</artifactId>
+        <groupId>com.github.huang3337</groupId>
+        <artifactId>MC-World-Explorer</artifactId>
         <version>v0.8.1</version>
     </dependency>
 </dependencies>
 ```
+
+（`0.8.2` 为 `main` 分支源码收口版本，不单独发布 `v0.8.2` 标签；如需直接使用包含 `0.8.2` 导出抽象层的开发构建，可在本地通过下方方式二执行 `publishToMavenLocal` 引入 `0.8.2`，或使用方式三的 `build/core-0.8.2/sdk-dist/` 离线 JAR。）
 
 ### 方式二：本地构建并发布到本地 Maven 仓库（`~/.m2`）
 
@@ -64,16 +66,16 @@ dependencies {
 随后在目标项目中添加 `mavenLocal()` 与依赖：
 
 ```groovy
-implementation 'com.mcworldexplorer:mc-world-explorer-sdk:0.8.1'
+implementation 'com.mcworldexplorer:mc-world-explorer-sdk:0.8.2'
 ```
 
 ### 方式三：直接使用离线分发 JAR
 
-在仓库根目录执行 `.\gradlew.bat assembleSdkDist` 后，可在 `build/core-0.8.1/sdk-dist/` 获取：
+在仓库根目录执行 `.\gradlew.bat assembleSdkDist` 后，可在 `build/core-0.8.2/sdk-dist/` 获取：
 
-- `mc-world-explorer-sdk-0.8.1.jar`
-- `mc-world-explorer-sdk-0.8.1-sources.jar`
-- `mc-world-explorer-sdk-0.8.1-javadoc.jar`
+- `mc-world-explorer-sdk-0.8.2.jar`
+- `mc-world-explorer-sdk-0.8.2-sources.jar`
+- `mc-world-explorer-sdk-0.8.2-javadoc.jar`
 
 ## 快速开始
 
@@ -143,7 +145,48 @@ public class TexturedObjExample {
 }
 ```
 
-### 3. 无头二维地图 PNG 导出
+### 3. 通用导出配置、`ExportOriginMode` 与可选 `.export.json` 元数据
+
+除既有便捷入口 `world.exportWavefrontObj(request, outDir, baseName)` 外，可通过 `SceneExportOptions` 与 `world.exportScene(...)`（或通用 `SceneExporter` 接口）控制导出坐标原点模式与可选元数据 sidecar（`{baseName}.export.json`，`schemaVersion = 1`）：
+
+- `ExportOriginMode.ANCHOR`（默认）：水平方向以选区区块锚点（`chunkOrigin - anchorWorld`）为原点，保留原始 Y 高度，与 `0.8.1` 完全一致。
+- `ExportOriginMode.CENTERED`：水平 X/Z 以选区包围盒中心归零，垂直方向将最低几何体贴地归至 `Y = 0`。
+- `ExportOriginMode.WORLD`：保留绝对 Minecraft 世界坐标。
+- `writeMetadataSidecar(true)`：同事务写出 `{baseName}.export.json`，包含选区范围、世界上下文、`originOffset` 平移向量（满足 `exportedPos = worldPos + originOffset`）、相对文件名清单与警告汇总。
+
+```java
+import com.mcworldexplorer.sdk.ExportOriginMode;
+import com.mcworldexplorer.sdk.McWorld;
+import com.mcworldexplorer.sdk.SceneBuildRequest;
+import com.mcworldexplorer.sdk.SceneExportOptions;
+import com.mcworldexplorer.sdk.SceneExportResult;
+import com.mcworldexplorer.sdk.WorldExplorerSdk;
+import com.mcworldexplorer.voxel.data.ChunkRectangle;
+
+import java.nio.file.Path;
+
+public class ConfiguredExportExample {
+    public static void main(String[] args) throws Exception {
+        McWorld world = WorldExplorerSdk.openWorld(Path.of("path/to/your_world"));
+        SceneBuildRequest request = SceneBuildRequest.of(ChunkRectangle.target(0, 0, 1, 1));
+        SceneExportOptions options = SceneExportOptions.builder()
+                .originMode(ExportOriginMode.CENTERED)
+                .writeMetadataSidecar(true)
+                .build();
+
+        SceneExportResult result = world.exportScene(
+                request, Path.of("exports"), "centered_spawn", options);
+
+        System.out.println("Primary: " + result.primaryFile());
+        System.out.println("Auxiliary: " + result.auxiliaryFiles());
+        System.out.println("Metadata JSON: " + result.metadataFile().orElseThrow());
+    }
+}
+```
+
+> 注：`SceneExportOptions` 中面向后续版本的 `granularity`、`textureMode`、`capSelectionBoundaries`、`solidLeaves` 与 `excludedBlockIds` 在当前 `WavefrontObjExporter` 传入非默认值时会立即抛出 `UnsupportedOperationException`（fail-fast），避免静默忽略配置。
+
+### 4. 无头二维地图 PNG 导出
 
 直接从 Region 文件无头采样并渲染带高度阴影的二维俯视图，不写入任何磁盘缓存：
 
@@ -170,6 +213,6 @@ public class MapPngExample {
 }
 ```
 
-### 4. 直接访问三维网格数据（`VoxelSceneSnapshot`）
+### 5. 直接访问三维网格数据（`VoxelSceneSnapshot`）
 
 如需自行接入其他渲染引擎或格式转换器，可调用 `world.buildScene(request)` 获取不可变的 `VoxelSceneSnapshot`，按区块遍历 `ChunkMeshSnapshot` 与 `MeshBatch`（含顶点坐标、法线、索引、基础 UV、逐顶点群系 RGB 以及可选双层遮罩 UV 与 RGB）。

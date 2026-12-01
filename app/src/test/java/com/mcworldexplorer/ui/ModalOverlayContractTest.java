@@ -198,7 +198,7 @@ class ModalOverlayContractTest {
         String content = Files.readString(script, StandardCharsets.UTF_8);
         assertTrue(content.contains("java.se,jdk.unsupported,jdk.crypto.ec"));
         assertTrue(content.contains("-Djava.net.useSystemProxies=true"));
-        assertTrue(content.contains("core-0.8.1"));
+        assertTrue(content.contains("core-0.8.2"));
         assertTrue(content.contains("-cmatch '\\AMC-World-Explorer-\\d+\\.\\d+\\.\\d+(-SNAPSHOT)?\\.jar\\z'"));
     }
 
@@ -283,5 +283,63 @@ class ModalOverlayContractTest {
             if (prevSkip == null) System.clearProperty("mcwe.skipFirstRunImport");
             else System.setProperty("mcwe.skipFirstRunImport", prevSkip);
         }
+    }
+
+    @Test
+    void displayVersionMapsLegacyPre19AndUnknownForUi() {
+        assertEquals("1.9 以前", MainController.displayVersion(com.mcworldexplorer.nbt.LevelDatReader.LEGACY_PRE_1_9_VERSION));
+        assertEquals("未知", MainController.displayVersion("Unknown"));
+        assertEquals("未知", MainController.displayVersion(null));
+        assertEquals("未知", MainController.displayVersion("   "));
+        assertEquals("1.21.5", MainController.displayVersion("1.21.5"));
+    }
+
+    @Test
+    void mapToolbarPrefHeightStaysSingleRowAcrossCollapseThreshold() throws Exception {
+        onFxThread(() -> {
+            javafx.scene.control.ComboBox<String> dimension = new javafx.scene.control.ComboBox<>();
+            dimension.setPrefWidth(160.0);
+            dimension.setMinWidth(100.0);
+            javafx.scene.layout.HBox dimensionGroup = new javafx.scene.layout.HBox(7.0, new Label("维度"), dimension);
+            javafx.scene.control.MenuButton locate = new javafx.scene.control.MenuButton("定位");
+            javafx.scene.control.MenuButton players = new javafx.scene.control.MenuButton("玩家列表");
+            javafx.scene.control.ToggleButton viewer = new javafx.scene.control.ToggleButton("三维选区");
+            Button resources = new Button("资源与插件…");
+            javafx.scene.control.MenuItem movedItem = new javafx.scene.control.MenuItem("资源与插件…");
+            javafx.scene.control.MenuButton tools = new javafx.scene.control.MenuButton("工具", null, movedItem);
+
+            MapToolbar toolbar = new MapToolbar();
+            toolbar.setHgap(8.0);
+            toolbar.setVgap(8.0);
+            toolbar.getChildren().addAll(dimensionGroup, locate, players, viewer, resources, tools);
+            toolbar.configure(resources, tools, movedItem, dimension);
+
+            javafx.scene.layout.VBox host = new javafx.scene.layout.VBox(toolbar);
+            javafx.scene.Scene scene = new javafx.scene.Scene(host, 900, 200);
+            scene.getStylesheets().add(getClass().getResource("/css/styles.css").toExternalForm());
+            host.applyCss();
+            host.layout();
+
+            double wideHeight = toolbar.prefHeight(900);
+            double fullWidth = 0;
+            for (javafx.scene.Node child : toolbar.getChildren()) {
+                fullWidth += child.prefWidth(-1);
+            }
+            fullWidth += (toolbar.getChildren().size() - 1) * 8.0;
+            double narrowWidth = fullWidth - 24.0;
+
+            double predictedNarrowHeight = toolbar.prefHeight(narrowWidth);
+            assertTrue(predictedNarrowHeight <= wideHeight + 1.0,
+                    "Toolbar prefHeight must not jump to 2 rows across collapse threshold: wide="
+                            + wideHeight + ", narrow=" + predictedNarrowHeight);
+
+            host.resize(narrowWidth, 200);
+            host.layout();
+            assertFalse(resources.isVisible());
+            assertTrue(movedItem.isVisible());
+            assertEquals(tools.getBoundsInParent().getCenterY(),
+                    viewer.getBoundsInParent().getCenterY(), 2.0);
+            return null;
+        });
     }
 }

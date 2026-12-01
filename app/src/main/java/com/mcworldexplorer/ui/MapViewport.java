@@ -742,8 +742,14 @@ public final class MapViewport extends Region {
 
     @Override
     protected void layoutChildren() {
-        canvas.setWidth(Math.max(1, getWidth()));
-        canvas.setHeight(Math.max(1, getHeight()));
+        double targetWidth = Math.max(1, getWidth());
+        double targetHeight = Math.max(1, getHeight());
+        if (canvas.getWidth() != targetWidth) {
+            canvas.setWidth(targetWidth);
+        }
+        if (canvas.getHeight() != targetHeight) {
+            canvas.setHeight(targetHeight);
+        }
         draw();
     }
 

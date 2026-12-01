@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,7 +22,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
-import java.util.regex.Pattern;
 
 /**
  * Exports a {@link VoxelSceneSnapshot} to standard Wavefront {@code .obj} + {@code .mtl}
@@ -34,12 +32,19 @@ import java.util.regex.Pattern;
  * combination is Porter-Duff {@code source-over} composited into a deduplicated export atlas with
  * 1-pixel extruded borders and Wavefront OBJ bottom-left V coordinates ({@code 1.0 - v}).</p>
  */
-public final class WavefrontObjExporter {
-    private static final Pattern SAFE_BASE_NAME = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");
+public final class WavefrontObjExporter implements SceneExporter {
+    private static final WavefrontObjExporter INSTANCE = new WavefrontObjExporter();
     private static final int EXPORT_ATLAS_WIDTH = 4096;
     private static final int EXPORT_ATLAS_MAX_HEIGHT = 8192;
 
     private WavefrontObjExporter() {
+    }
+
+    /**
+     * Returns the shared {@link SceneExporter} instance for Wavefront OBJ output.
+     */
+    public static WavefrontObjExporter instance() {
+        return INSTANCE;
     }
 
     /**
@@ -50,18 +55,7 @@ public final class WavefrontObjExporter {
      * @throws IllegalArgumentException if {@code baseName} is null, blank, contains separators, or contains {@code ..}
      */
     public static String validateBaseName(String baseName) {
-        if (baseName == null || baseName.isBlank()) {
-            throw new IllegalArgumentException("baseName must not be blank");
-        }
-        if (!baseName.equals(baseName.trim())
-                || ".".equals(baseName)
-                || "..".equals(baseName)
-                || baseName.contains("..")
-                || !SAFE_BASE_NAME.matcher(baseName).matches()) {
-            throw new IllegalArgumentException(
-                    "Invalid baseName '" + baseName + "': only [A-Za-z0-9._-] without '..' is allowed");
-        }
-        return baseName;
+        return ExportStaging.validateBaseName(baseName);
     }
 
     /**
@@ -96,20 +90,105 @@ public final class WavefrontObjExporter {
             Path outputDirectory,
             String baseName,
             CancellationSignal cancellation) throws IOException {
+        ExportOutcome outcome = executeExport(
+                scene,
+                outputDirectory,
+                baseName,
+                SceneExportOptions.defaults(),
+                cancellation,
+                null);
+        return new ObjExportResult(
+                outcome.objFile(),
+                outcome.mtlFile(),
+                outcome.atlasFile(),
+                outcome.vertexCount(),
+                outcome.faceCount(),
+                outcome.materialCount());
+    }
+
+    @Override
+    public SceneExportFormat format() {
+        return SceneExportFormat.WAVEFRONT_OBJ;
+    }
+
+    @Override
+    public void validateOptions(SceneExportOptions options) {
+        Objects.requireNonNull(options, "options");
+        if (options.granularity() != ExportGranularity.MERGED_SURFACE) {
+            throw new UnsupportedOperationException(
+                    "ExportGranularity." + options.granularity()
+                            + " is not supported by WavefrontObjExporter in 0.8.2");
+        }
+        if (options.textureMode() != ExportTextureMode.BAKED_ATLAS) {
+            throw new UnsupportedOperationException(
+                    "ExportTextureMode." + options.textureMode()
+                            + " is not supported by WavefrontObjExporter in 0.8.2");
+        }
+        if (options.capSelectionBoundaries()) {
+            throw new UnsupportedOperationException(
+                    "capSelectionBoundaries is reserved for 0.9.0 and not supported in 0.8.2");
+        }
+        if (options.solidLeaves()) {
+            throw new UnsupportedOperationException(
+                    "solidLeaves is reserved for 0.9.0 and not supported in 0.8.2");
+        }
+        if (!options.excludedBlockIds().isEmpty()) {
+            throw new UnsupportedOperationException(
+                    "excludedBlockIds is reserved for 0.9.0 and not supported in 0.8.2");
+        }
+    }
+
+    @Override
+    public SceneExportResult exportScene(
+            VoxelSceneSnapshot scene,
+            Path outputDirectory,
+            String baseName,
+            SceneExportOptions options,
+            CancellationSignal cancellation) throws IOException {
+        return exportWithContext(scene, outputDirectory, baseName, options, cancellation, null);
+    }
+
+    SceneExportResult exportWithContext(
+            VoxelSceneSnapshot scene,
+            Path outputDirectory,
+            String baseName,
+            SceneExportOptions options,
+            CancellationSignal cancellation,
+            ExportMetadataWriter.WorldContext worldContext) throws IOException {
+        ExportOutcome outcome = executeExport(
+                scene,
+                outputDirectory,
+                baseName,
+                options,
+                cancellation,
+                worldContext);
+        List<Path> auxiliaryFiles = outcome.atlasFile().isPresent()
+                ? List.of(outcome.mtlFile(), outcome.atlasFile().get())
+                : List.of(outcome.mtlFile());
+        return new DefaultSceneExportResult(
+                SceneExportFormat.WAVEFRONT_OBJ,
+                outcome.objFile(),
+                auxiliaryFiles,
+                outcome.metadataFile(),
+                outcome.vertexCount(),
+                outcome.faceCount(),
+                outcome.materialCount());
+    }
+
+    private static ExportOutcome executeExport(
+            VoxelSceneSnapshot scene,
+            Path outputDirectory,
+            String baseName,
+            SceneExportOptions options,
+            CancellationSignal cancellation,
+            ExportMetadataWriter.WorldContext worldContext) throws IOException {
         Objects.requireNonNull(scene, "scene");
         Objects.requireNonNull(outputDirectory, "outputDirectory");
+        Objects.requireNonNull(options, "options");
         Objects.requireNonNull(cancellation, "cancellation");
-        String safeName = validateBaseName(baseName);
+        INSTANCE.validateOptions(options);
+        String safeName = ExportStaging.validateBaseName(baseName);
         checkCancelled(cancellation);
-
-        Path dir = outputDirectory.toAbsolutePath().normalize();
-        Path objFile = dir.resolve(safeName + ".obj").normalize();
-        Path mtlFile = dir.resolve(safeName + ".mtl").normalize();
-        Path atlasFile = dir.resolve(safeName + "_atlas.png").normalize();
-        if (!dir.equals(objFile.getParent()) || !dir.equals(mtlFile.getParent()) || !dir.equals(atlasFile.getParent())) {
-            throw new IllegalArgumentException("Resolved export paths escape outputDirectory");
-        }
-        Files.createDirectories(dir);
 
         TextureAtlas sourceAtlas = scene.atlas().orElse(null);
         int[] sourcePixels = sourceAtlas == null ? null : sourceAtlas.pixels();
@@ -243,10 +322,14 @@ public final class WavefrontObjExporter {
         }
 
         boolean wroteAtlas = !exportAtlas.isEmpty();
-        Path stagedAtlas = null;
-        Path stagedMtl = null;
-        Path stagedObj = null;
-        try {
+        ExportMetadataWriter.OriginOffset originOffset = ExportMetadataWriter.computeOriginOffset(scene, options.originMode());
+
+        try (ExportStaging staging = ExportStaging.open(outputDirectory)) {
+            Path objFile = staging.resolveTarget(safeName + ".obj");
+            Path mtlFile = staging.resolveTarget(safeName + ".mtl");
+            Path atlasFile = staging.resolveTarget(safeName + "_atlas.png");
+            Path metadataFile = staging.resolveTarget(safeName + ".export.json");
+
             int exportW = 0;
             int exportH = 0;
             if (wroteAtlas) {
@@ -254,46 +337,53 @@ public final class WavefrontObjExporter {
                 BufferedImage atlasImage = exportAtlas.buildImage();
                 exportW = atlasImage.getWidth();
                 exportH = atlasImage.getHeight();
-                stagedAtlas = Files.createTempFile(dir, "." + safeName + "_atlas_", ".tmp");
+                Path stagedAtlas = staging.stage(atlasFile, safeName + "_atlas");
                 if (!ImageIO.write(atlasImage, "png", stagedAtlas.toFile())) {
                     throw new IOException("No PNG ImageIO writer available for " + atlasFile);
                 }
             }
 
             checkCancelled(cancellation);
-            stagedMtl = Files.createTempFile(dir, "." + safeName + "_mtl_", ".tmp");
+            Path stagedMtl = staging.stage(mtlFile, safeName + "_mtl");
             writeMtl(stagedMtl, solidMaterials, texturedMaterials, wroteAtlas ? atlasFile.getFileName().toString() : null);
 
             checkCancelled(cancellation);
-            stagedObj = Files.createTempFile(dir, "." + safeName + "_obj_", ".tmp");
-            int writtenFaces = writeObj(stagedObj, mtlFile.getFileName().toString(), scene, triangles, exportW, exportH, cancellation);
+            Path stagedObj = staging.stage(objFile, safeName + "_obj");
+            int writtenFaces = writeObj(
+                    stagedObj,
+                    mtlFile.getFileName().toString(),
+                    scene,
+                    options.originMode(),
+                    triangles,
+                    exportW,
+                    exportH,
+                    cancellation);
 
-            checkCancelled(cancellation);
-            if (stagedAtlas != null) {
-                Files.move(stagedAtlas, atlasFile, StandardCopyOption.REPLACE_EXISTING);
-                stagedAtlas = null;
-            }
-            Files.move(stagedMtl, mtlFile, StandardCopyOption.REPLACE_EXISTING);
-            stagedMtl = null;
-            Files.move(stagedObj, objFile, StandardCopyOption.REPLACE_EXISTING);
-            stagedObj = null;
-
-            Optional<Path> writtenAtlas = wroteAtlas ? Optional.of(atlasFile) : Optional.empty();
             int materialCount = solidMaterials.size() + texturedMaterials.size();
-            return new ObjExportResult(objFile, mtlFile, writtenAtlas, totalVertices, writtenFaces, materialCount);
-        } finally {
-            deleteQuietly(stagedAtlas);
-            deleteQuietly(stagedMtl);
-            deleteQuietly(stagedObj);
-        }
-    }
-
-    private static void deleteQuietly(Path path) {
-        if (path != null) {
-            try {
-                Files.deleteIfExists(path);
-            } catch (IOException ignored) {
+            Optional<Path> writtenAtlas = wroteAtlas ? Optional.of(atlasFile) : Optional.empty();
+            Optional<Path> writtenMetadata = Optional.empty();
+            if (options.writeMetadataSidecar()) {
+                checkCancelled(cancellation);
+                Path stagedMetadata = staging.stage(metadataFile, safeName + "_meta");
+                List<Path> auxiliaryFiles = wroteAtlas ? List.of(mtlFile, atlasFile) : List.of(mtlFile);
+                ExportMetadataWriter.write(
+                        stagedMetadata,
+                        SceneExportFormat.WAVEFRONT_OBJ,
+                        scene,
+                        options,
+                        originOffset,
+                        objFile,
+                        auxiliaryFiles,
+                        totalVertices,
+                        writtenFaces,
+                        materialCount,
+                        wroteAtlas,
+                        worldContext);
+                writtenMetadata = Optional.of(metadataFile);
             }
+
+            staging.commitAll(cancellation);
+            return new ExportOutcome(objFile, mtlFile, writtenAtlas, writtenMetadata, totalVertices, writtenFaces, materialCount);
         }
     }
 
@@ -307,6 +397,7 @@ public final class WavefrontObjExporter {
             Path objFile,
             String mtlFileName,
             VoxelSceneSnapshot scene,
+            ExportOriginMode originMode,
             List<TriangleRecord> triangles,
             int exportW,
             int exportH,
@@ -318,8 +409,27 @@ public final class WavefrontObjExporter {
             // Write all vertex positions and normals in batch order matching Pass 1 offsets.
             for (ChunkMeshSnapshot chunk : scene.chunks()) {
                 checkCancelled(cancellation);
-                double offsetX = chunk.worldOriginX() - scene.anchorWorldX();
-                double offsetZ = chunk.worldOriginZ() - scene.anchorWorldZ();
+                double offsetX;
+                double offsetY;
+                double offsetZ;
+                switch (originMode) {
+                    case ANCHOR -> {
+                        offsetX = (double) (chunk.worldOriginX() - scene.anchorWorldX());
+                        offsetY = 0.0;
+                        offsetZ = (double) (chunk.worldOriginZ() - scene.anchorWorldZ());
+                    }
+                    case CENTERED -> {
+                        offsetX = (double) (chunk.worldOriginX() - scene.anchorWorldX()) - scene.bounds().centerX();
+                        offsetY = -scene.bounds().minY();
+                        offsetZ = (double) (chunk.worldOriginZ() - scene.anchorWorldZ()) - scene.bounds().centerZ();
+                    }
+                    case WORLD -> {
+                        offsetX = (double) chunk.worldOriginX();
+                        offsetY = 0.0;
+                        offsetZ = (double) chunk.worldOriginZ();
+                    }
+                    default -> throw new IllegalStateException("Unexpected originMode: " + originMode);
+                }
                 for (MeshBatch batch : chunk.batches()) {
                     float[] positions = batch.positions();
                     float[] normals = batch.normals();
@@ -332,7 +442,7 @@ public final class WavefrontObjExporter {
                         writer.write(String.format(
                                 Locale.ROOT, "v %.6f %.6f %.6f\n",
                                 positions[base] + offsetX,
-                                (double) positions[base + 1],
+                                positions[base + 1] + offsetY,
                                 positions[base + 2] + offsetZ));
                     }
                     for (int v = 0; v < vertexCount; v++) {
@@ -515,6 +625,16 @@ public final class WavefrontObjExporter {
         int g = Math.clamp(Math.round(outG * 255.0f), 0, 255);
         int b = Math.clamp(Math.round(outB * 255.0f), 0, 255);
         return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private record ExportOutcome(
+            Path objFile,
+            Path mtlFile,
+            Optional<Path> atlasFile,
+            Optional<Path> metadataFile,
+            int vertexCount,
+            int faceCount,
+            int materialCount) {
     }
 
     /**
