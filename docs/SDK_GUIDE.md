@@ -1,6 +1,6 @@
 # MC World Explorer SDK 使用指南
 
-`:mc-world-explorer-sdk` 是 MC World Explorer 拆出的无 UI、纯 Java 21 只读核心库（详见 [DECISION-025](decisions/DECISION-025.md)）。它不依赖 JavaFX、LWJGL、Ikonli 或特定日志实现，适合在命令行工具、存档转换器或服务端批处理程序中直接读取 Minecraft Java 版存档、生成三维体素网格、导出标准 Wavefront `.obj` / `.mtl` / `_atlas.png` 与无头二维俯视 PNG 地图。
+`:mc-world-explorer-sdk` 是 MC World Explorer 拆出的无 UI、纯 Java 21 只读核心库（详见 [DECISION-025](decisions/DECISION-025.md)）。它不依赖 JavaFX、LWJGL、Ikonli 或特定日志实现，适合在命令行工具、存档转换器或服务端批处理程序中直接读取 Minecraft Java 版存档、生成三维体素网格、导出标准 Khronos glTF 2.0（`.glb` / `.gltf`）与 Wavefront `.obj` / `.mtl` 三维资产，以及渲染无头二维俯视 PNG 地图。
 
 ## 能力与只读边界
 
@@ -10,8 +10,9 @@
 - **开源许可**：与主仓库一致采用 GNU GPL v3.0 许可证（详见根目录 [LICENSE](../LICENSE)）。
 - **内置安全边界**：
   - 单次三维选区默认上限为每边 `32` 区块、总计 `256` 区块（`ChunkRectangle.target(...)`）。
+  - `ExportGranularity.PER_BLOCK_INSTANCED` 单次逐方块实例化导出默认上限为 `GltfSceneExporter.MAX_INSTANCED_BLOCKS`（`250,000` 个非空气方块）。
   - 单次无头二维地图渲染上限为单边 `4096` 像素、总计 `16,777,216` 像素与最多 `16,384` 个采样区块。
-  - `WavefrontObjExporter` 严格校验 `baseName` 仅允许 `[A-Za-z0-9._-]` 且禁止 `..` 与路径分隔符，防止路径穿越。
+  - 导出文件名与受控相对路径均经 `ExportStaging` / `WavefrontObjExporter.validateBaseName` 校验，仅允许 `[A-Za-z0-9._-]` 且禁止 `..`、路径分隔符与符号链接，防止路径穿越。
 
 ## 引入方式
 
@@ -53,7 +54,7 @@ dependencies {
 </dependencies>
 ```
 
-（`0.8.2` 为 `main` 分支源码收口版本，不单独发布 `v0.8.2` 标签；如需直接使用包含 `0.8.2` 导出抽象层的开发构建，可在本地通过下方方式二执行 `publishToMavenLocal` 引入 `0.8.2`，或使用方式三的 `build/core-0.8.2/sdk-dist/` 离线 JAR。）
+（当前最新已发布远端正式标签为 `v0.8.1`；`0.9.0` 尚未发布远端标签，如需在本地接入包含 glTF 2.0、逐方块实例化与资产级几何选项的 `0.9.0` 构建，可通过下方方式二执行 `publishToMavenLocal` 或通过方式三直接引入 `build/core-0.9.0/sdk-dist/` 离线 JAR。）
 
 ### 方式二：本地构建并发布到本地 Maven 仓库（`~/.m2`）
 
@@ -66,16 +67,16 @@ dependencies {
 随后在目标项目中添加 `mavenLocal()` 与依赖：
 
 ```groovy
-implementation 'com.mcworldexplorer:mc-world-explorer-sdk:0.8.2'
+implementation 'com.mcworldexplorer:mc-world-explorer-sdk:0.9.0'
 ```
 
 ### 方式三：直接使用离线分发 JAR
 
-在仓库根目录执行 `.\gradlew.bat assembleSdkDist` 后，可在 `build/core-0.8.2/sdk-dist/` 获取：
+在仓库根目录执行 `.\gradlew.bat assembleSdkDist` 后，可在 `build/core-0.9.0/sdk-dist/` 获取：
 
-- `mc-world-explorer-sdk-0.8.2.jar`
-- `mc-world-explorer-sdk-0.8.2-sources.jar`
-- `mc-world-explorer-sdk-0.8.2-javadoc.jar`
+- `mc-world-explorer-sdk-0.9.0.jar`
+- `mc-world-explorer-sdk-0.9.0-sources.jar`
+- `mc-world-explorer-sdk-0.9.0-javadoc.jar`
 
 ## 快速开始
 
@@ -112,7 +113,7 @@ public class SolidObjExample {
 
 ### 2. 带客户端/实例资源：导出含群系着色与双层遮罩烘焙的 `.obj` + `.mtl` + `_atlas.png`
 
-传入对应版本的原版客户端 JAR（以及可选整合包实例目录）后，SDK 会解析标准方块的 JSON/OBJ/`forge:composite`/`neoforge:composite` 模型与群系着色，并将 `0.8.0` 逐顶点群系色与草边双层遮罩按 Porter-Duff `source-over` 烘焙至去重导出图集 `{baseName}_atlas.png`（自动翻转 OBJ `vt` 的 V 轴），可在 Blender、Three.js 或 Windows 3D 查看器中直接打开还原外观：
+传入对应版本的原版客户端 JAR（以及可选整合包实例目录）后，SDK 会解析标准方块的 JSON/OBJ/`forge:composite`/`neoforge:composite` 模型与群系着色，并将逐顶点群系色与草边双层遮罩按 Porter-Duff `source-over` 烘焙至去重导出图集 `{baseName}_atlas.png`（自动翻转 OBJ `vt` 的 V 轴），可在 Blender、Three.js 或 Windows 3D 查看器中直接打开还原外观：
 
 ```java
 import com.mcworldexplorer.preview.WorldDimension;
@@ -130,7 +131,7 @@ public class TexturedObjExample {
         SceneBuildRequest request = SceneBuildRequest
                 .builderForBlockRange(-32, -32, 31, 31)
                 .dimensionId(WorldDimension.OVERWORLD_ID)
-                .clientJar(Path.of("path/to/1.21.1.jar"), "1.21.1")
+                .clientJar(Path.of("path/to/1.21.5.jar"), "1.21.5")
                 // 可选：叠加整合包实例中的 mods 与资源包
                 // .instanceDirectory(Path.of("path/to/instance"))
                 .build();
@@ -145,46 +146,107 @@ public class TexturedObjExample {
 }
 ```
 
-### 3. 通用导出配置、`ExportOriginMode` 与可选 `.export.json` 元数据
+### 3. 纯 Java glTF 2.0（`.glb` / `.gltf`）导出：粒度、贴图模式与资产级选项
 
-除既有便捷入口 `world.exportWavefrontObj(request, outDir, baseName)` 外，可通过 `SceneExportOptions` 与 `world.exportScene(...)`（或通用 `SceneExporter` 接口）控制导出坐标原点模式与可选元数据 sidecar（`{baseName}.export.json`，`schemaVersion = 1`）：
+自 `0.9.0` 起，SDK 提供纯 Java Khronos glTF 2.0 导出器 `GltfSceneExporter`（通过 `SceneExporter.forFormat(SceneExportFormat.GLB)` 或 `SceneExportFormat.GLTF` 获取），在无重型原生依赖的前提下支持以下特性：
 
-- `ExportOriginMode.ANCHOR`（默认）：水平方向以选区区块锚点（`chunkOrigin - anchorWorld`）为原点，保留原始 Y 高度，与 `0.8.1` 完全一致。
-- `ExportOriginMode.CENTERED`：水平 X/Z 以选区包围盒中心归零，垂直方向将最低几何体贴地归至 `Y = 0`。
-- `ExportOriginMode.WORLD`：保留绝对 Minecraft 世界坐标。
-- `writeMetadataSidecar(true)`：同事务写出 `{baseName}.export.json`，包含选区范围、世界上下文、`originOffset` 平移向量（满足 `exportedPos = worldPos + originOffset`）、相对文件名清单与警告汇总。
+- **线性顶点色与材质分层**：将逐顶点群系色按 IEC 61966-2-1 sRGB-to-Linear 写入 `COLOR_0`（避免 OBJ 烘焙图集 8192 像素高度上限），双层共面遮罩仅对遮罩三角面在底部追加扩展行合成（不膨胀基础图集），自动映射 `OPAQUE`、`MASK`（`alphaCutoff = 0.5`、`doubleSided = true`）、`BLEND`（`doubleSided = true`）与无光照材质扩展 `KHR_materials_unlit`。
+- **双精度大坐标兼容**：`POSITION` 维持区块/原型局部浮点坐标，绝对坐标或居中平移量写入 `node.translation`（`WORLD`、`ANCHOR`、`CENTERED`），在百万格世界坐标下仍保持亚像素几何精度。
+- **两档导出粒度（`ExportGranularity`）**：
+  - `MERGED_SURFACE`（默认）：保留邻域面剔除与按区块/材质合并；调用 `McWorld.exportScene(...)` 时内部采用按区块单遍流式写出（`GltfExportSession`），控制大选区下的峰值内存占用。
+  - `PER_BLOCK_INSTANCED`：通过 `McWorld.exportScene(...)` 在完成邻域流体与面剔除状态解析后，按唯一 `BlockState` 构建完整单方块原型网格，借助 `EXT_mesh_gpu_instancing`（`TRANSLATION` 与 `_MCWE_BIOME_RGB` 属性）及 `node.extras`（`blockId`、`properties`、`instanceCount`、`biomeTintHex`、`worldPositions`）输出逐方块可寻址资产（默认上限 `GltfSceneExporter.MAX_INSTANCED_BLOCKS = 250,000` 个非空气方块）。
+- **两种贴图模式（`ExportTextureMode`）**：
+  - `BAKED_ATLAS`（默认）：使用 `NEAREST` 采样并保留 `1` 像素拉伸边界的单张图集（`.glb` 内嵌至二进制缓冲，`.gltf` 写出 `{baseName}_atlas.png`）。
+  - `SEPARATE_TEXTURES`：从源图集提取无 `1` 像素边界的独立方块贴图与独立合成遮罩贴图，使用 `NEAREST_MIPMAP_LINEAR` 采样器以适配引擎 Mipmapping 与高分辨率材质包；`.gltf` 模式写出至 `textures/<namespace>/<path>.png` 相对目录，`.glb` 模式以多段 `image/png` `bufferView` 内嵌。
+- **资产级几何选项与进度回调**：
+  - `capSelectionBoundaries(true)`：强制保留选区四周垂直切面，使相邻分块导出的资产可无缝拼合或封闭截面。
+  - `solidLeaves(true)`：将原版及标准 Mod 树叶（`*_leaves`）转为不透明暗底实心并剔除树冠内部冗余面。
+  - `excludedBlockIds(...)`：在读取与邻域剔除阶段过滤指定方块（如水体、基岩或隐形辅助方块），自动露出被遮挡的内壁面。
+  - `writeMetadataSidecar(true)`：同事务写出 `{baseName}.export.json`（`schemaVersion = 1`），记录选区范围、`originOffset` 平移向量（满足 `exportedPos = worldPos + originOffset`）、相对文件清单、警告汇总及实例化统计。
+  - 可传入 `SceneExportProgress` 监听 `LOADING_CHUNKS`、`PREPARING_TEXTURES`、`BUILDING_MESH`、`WRITING_EXPORT`、`COMMITTING` 各阶段进度。
 
 ```java
+import com.mcworldexplorer.preview.WorldDimension;
+import com.mcworldexplorer.sdk.ExportGranularity;
 import com.mcworldexplorer.sdk.ExportOriginMode;
+import com.mcworldexplorer.sdk.ExportTextureMode;
 import com.mcworldexplorer.sdk.McWorld;
 import com.mcworldexplorer.sdk.SceneBuildRequest;
+import com.mcworldexplorer.sdk.SceneExportFormat;
 import com.mcworldexplorer.sdk.SceneExportOptions;
+import com.mcworldexplorer.sdk.SceneExportProgress;
 import com.mcworldexplorer.sdk.SceneExportResult;
+import com.mcworldexplorer.sdk.SceneExporter;
 import com.mcworldexplorer.sdk.WorldExplorerSdk;
 import com.mcworldexplorer.voxel.data.ChunkRectangle;
 
 import java.nio.file.Path;
+import java.util.List;
 
-public class ConfiguredExportExample {
+public class GltfExportExample {
     public static void main(String[] args) throws Exception {
         McWorld world = WorldExplorerSdk.openWorld(Path.of("path/to/your_world"));
-        SceneBuildRequest request = SceneBuildRequest.of(ChunkRectangle.target(0, 0, 1, 1));
-        SceneExportOptions options = SceneExportOptions.builder()
+        SceneBuildRequest request = SceneBuildRequest.builder(ChunkRectangle.target(0, 0, 1, 1))
+                .dimensionId(WorldDimension.OVERWORLD_ID)
+                .clientJar(Path.of("path/to/1.21.5.jar"), "1.21.5")
+                .build();
+
+        // 示例 A：导出自包含二进制 .glb（合并表面 + 居中落地 + 封口 + 树叶实心化 + 剔除水/基岩）
+        SceneExportOptions glbOptions = SceneExportOptions.builder()
                 .originMode(ExportOriginMode.CENTERED)
+                .granularity(ExportGranularity.MERGED_SURFACE)
+                .textureMode(ExportTextureMode.BAKED_ATLAS)
+                .capSelectionBoundaries(true)
+                .solidLeaves(true)
+                .excludedBlockIds(List.of("minecraft:water", "minecraft:flowing_water", "minecraft:bedrock"))
                 .writeMetadataSidecar(true)
                 .build();
 
-        SceneExportResult result = world.exportScene(
-                request, Path.of("exports"), "centered_spawn", options);
+        SceneExportResult glbResult = world.exportScene(
+                request,
+                Path.of("exports"),
+                "spawn_merged",
+                SceneExporter.forFormat(SceneExportFormat.GLB),
+                glbOptions,
+                (stage, completed, total, message) ->
+                        System.out.printf("[%s %d/%d] %s%n", stage, completed, total, message));
 
-        System.out.println("Primary: " + result.primaryFile());
-        System.out.println("Auxiliary: " + result.auxiliaryFiles());
-        System.out.println("Metadata JSON: " + result.metadataFile().orElseThrow());
+        // 示例 B：导出 .gltf + .bin + textures/ 独立贴图目录（支持 Mipmapping）
+        SceneExportOptions separateOptions = SceneExportOptions.builder()
+                .originMode(ExportOriginMode.ANCHOR)
+                .textureMode(ExportTextureMode.SEPARATE_TEXTURES)
+                .writeMetadataSidecar(true)
+                .build();
+
+        SceneExportResult gltfResult = world.exportScene(
+                request,
+                Path.of("exports/separate"),
+                "spawn_separate",
+                SceneExporter.forFormat(SceneExportFormat.GLTF),
+                separateOptions);
+
+        // 示例 C：导出全量逐方块实例化 .glb（EXT_mesh_gpu_instancing + node.extras）
+        SceneExportOptions instancedOptions = SceneExportOptions.builder()
+                .originMode(ExportOriginMode.CENTERED)
+                .granularity(ExportGranularity.PER_BLOCK_INSTANCED)
+                .writeMetadataSidecar(true)
+                .build();
+
+        SceneExportResult instancedResult = world.exportScene(
+                request,
+                Path.of("exports"),
+                "spawn_instanced",
+                SceneExporter.forFormat(SceneExportFormat.GLB),
+                instancedOptions);
+
+        System.out.println("GLB: " + glbResult.primaryFile());
+        System.out.println("GLTF: " + gltfResult.primaryFile() + " (aux=" + gltfResult.auxiliaryFiles().size() + ")");
+        System.out.println("Instanced GLB: " + instancedResult.primaryFile());
     }
 }
 ```
 
-> 注：`SceneExportOptions` 中面向后续版本的 `granularity`、`textureMode`、`capSelectionBoundaries`、`solidLeaves` 与 `excludedBlockIds` 在当前 `WavefrontObjExporter` 传入非默认值时会立即抛出 `UnsupportedOperationException`（fail-fast），避免静默忽略配置。
+> 注：`WavefrontObjExporter` 已完整支持 `ExportOriginMode`（`ANCHOR`/`CENTERED`/`WORLD`）、`capSelectionBoundaries`、`solidLeaves`、`excludedBlockIds`、`writeMetadataSidecar` 与 `SceneExportProgress`；仅在传入 `ExportGranularity.PER_BLOCK_INSTANCED` 或 `ExportTextureMode.SEPARATE_TEXTURES` 时会立即抛出 `UnsupportedOperationException`（fail-fast），避免静默忽略配置。此外，`ExportGranularity.PER_BLOCK_INSTANCED` 依赖原始区块方块状态与邻域流体数据，需通过 `McWorld.exportScene(...)` 调用。
 
 ### 4. 无头二维地图 PNG 导出
 

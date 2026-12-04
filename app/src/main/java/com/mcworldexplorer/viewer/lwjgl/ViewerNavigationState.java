@@ -2,6 +2,7 @@ package com.mcworldexplorer.viewer.lwjgl;
 
 import com.mcworldexplorer.voxel.mesh.MeshBounds;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Set;
 import static org.lwjgl.glfw.GLFW.*;
 
@@ -21,6 +22,11 @@ final class ViewerNavigationState {
     void reset(MeshBounds next) {
         bounds = next; orbit = ViewerOrbitCameraState.forBounds(next); free = ViewerFreeCameraState.from(orbit.pose());
         orbitMode = false; closeRequested = false; release(); clickRequired = true;
+    }
+    void reanchor(MeshBounds next, double anchorDeltaX, double anchorDeltaZ) {
+        bounds = Objects.requireNonNull(next, "next");
+        free = free.reanchor(anchorDeltaX, anchorDeltaZ);
+        orbit = orbit.reanchor(next, anchorDeltaX, anchorDeltaZ);
     }
     void release() {
         captured = false; held.clear(); cursorReady = false; dragButton = -1; rotating = false;
@@ -115,8 +121,8 @@ final class ViewerNavigationState {
     ViewerOrbitCameraState orbit() { return orbit; }
     ViewerOrbitCameraState.CameraPose pose() { return orbitMode ? orbit.pose() : free.pose(); }
     String controls() {
-        if (orbitMode) return "环绕查看 · 左拖旋转 / 右拖平移 / 滚轮缩放 · O 自由视角 · R 复位 · Esc 关闭";
-        return captured ? "自由视角 · WASD 移动 · Space / Shift 升降 · Ctrl 加速 · 滚轮调速 · Alt / Esc 释放 · R 复位 · O 环绕"
-                : "鼠标已释放 · 点击画面进入自由视角 · O 环绕查看 · R 复位 · Esc 关闭";
+        if (orbitMode) return "环绕查看 · 左拖旋转 / 右拖平移 / 滚轮缩放 · O 自由视角 · G 重定位 · R 复位 · Esc 关闭";
+        return captured ? "自由视角 · WASD 移动 · Space / Shift 升降 · Ctrl 加速 · 滚轮调速 · Alt / Esc 释放 · G 重定位 · R 复位 · O 环绕"
+                : "鼠标已释放 · 点击画面进入自由视角 · O 环绕查看 · G 重定位 · R 复位 · Esc 关闭";
     }
 }

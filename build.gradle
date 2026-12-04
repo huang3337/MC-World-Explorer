@@ -1,10 +1,10 @@
 allprojects {
     group = 'com.mcworldexplorer'
-    version = '0.8.2'
+    version = '0.9.0'
 }
 
 // Use a fresh output tree so postponed classes cannot survive incremental compilation.
-layout.buildDirectory = layout.projectDirectory.dir('build/core-0.8.2')
+layout.buildDirectory = layout.projectDirectory.dir('build/core-0.9.0')
 
 subprojects {
     repositories {
@@ -125,7 +125,7 @@ tasks.register('verifyCoreIsolation') {
 
 tasks.register('assembleSdkDist', Sync) {
     group = 'distribution'
-    description = 'Collects SDK binary, sources, and javadoc JARs into build/core-0.8.2/sdk-dist.'
+    description = 'Collects SDK binary, sources, and javadoc JARs into build/core-0.9.0/sdk-dist.'
     dependsOn ':mc-world-explorer-sdk:jar', ':mc-world-explorer-sdk:sourcesJar', ':mc-world-explorer-sdk:javadocJar', 'verifyCoreIsolation'
     from(project(':mc-world-explorer-sdk').tasks.named('jar'))
     from(project(':mc-world-explorer-sdk').tasks.named('sourcesJar'))

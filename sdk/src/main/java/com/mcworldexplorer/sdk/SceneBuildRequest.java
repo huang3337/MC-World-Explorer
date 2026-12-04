@@ -3,6 +3,7 @@ package com.mcworldexplorer.sdk;
 import com.mcworldexplorer.preview.WorldDimension;
 import com.mcworldexplorer.voxel.data.ChunkRectangle;
 import com.mcworldexplorer.voxel.io.CancellationSignal;
+import com.mcworldexplorer.voxel.mesh.MeshBuildOptions;
 import com.mcworldexplorer.voxel.resource.ModelRuleRegistry;
 
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ public final class SceneBuildRequest {
     private final String minecraftVersion;
     private final Path instanceDirectory;
     private final ModelRuleRegistry modelRules;
+    private final MeshBuildOptions meshBuildOptions;
     private final CancellationSignal cancellation;
 
     private SceneBuildRequest(Builder builder) {
@@ -39,6 +41,7 @@ public final class SceneBuildRequest {
             throw new IllegalArgumentException("instanceDirectory requires clientJar and minecraftVersion");
         }
         this.modelRules = builder.modelRules == null ? ModelRuleRegistry.defaults() : builder.modelRules;
+        this.meshBuildOptions = builder.meshBuildOptions == null ? MeshBuildOptions.defaults() : builder.meshBuildOptions;
         this.cancellation = builder.cancellation == null ? CancellationSignal.NONE : builder.cancellation;
     }
 
@@ -110,6 +113,10 @@ public final class SceneBuildRequest {
         return modelRules;
     }
 
+    public MeshBuildOptions meshBuildOptions() {
+        return meshBuildOptions;
+    }
+
     public CancellationSignal cancellation() {
         return cancellation;
     }
@@ -121,6 +128,7 @@ public final class SceneBuildRequest {
         private String minecraftVersion;
         private Path instanceDirectory;
         private ModelRuleRegistry modelRules = ModelRuleRegistry.defaults();
+        private MeshBuildOptions meshBuildOptions = MeshBuildOptions.defaults();
         private CancellationSignal cancellation = CancellationSignal.NONE;
 
         private Builder(ChunkRectangle chunks) {
@@ -148,6 +156,11 @@ public final class SceneBuildRequest {
 
         public Builder modelRules(ModelRuleRegistry modelRules) {
             this.modelRules = Objects.requireNonNull(modelRules, "modelRules");
+            return this;
+        }
+
+        public Builder meshBuildOptions(MeshBuildOptions meshBuildOptions) {
+            this.meshBuildOptions = Objects.requireNonNull(meshBuildOptions, "meshBuildOptions");
             return this;
         }
 

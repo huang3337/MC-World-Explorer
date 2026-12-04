@@ -10,14 +10,14 @@ import java.util.List;
 import java.util.function.Predicate;
 
 /** Reconstructs the static liquid surface from the saved neighborhood. */
-final class FluidGeometry {
-    interface Samples { BlockState at(int dx,int dy,int dz) throws ChunkDecodeException; }
+public final class FluidGeometry {
+    public interface Samples { BlockState at(int dx,int dy,int dz) throws ChunkDecodeException; }
     private static final int[] DX={-1,1,0,0}, DZ={0,0,-1,1};
     private final float[] corners = new float[4]; // x + 2*z
     private float sin,cos;
     private boolean flowing;
 
-    FluidGeometry(BlockState center,Samples samples,Predicate<BlockState> solid,Predicate<BlockState> blocksFlow) throws ChunkDecodeException {
+    public FluidGeometry(BlockState center,Samples samples,Predicate<BlockState> solid,Predicate<BlockState> blocksFlow) throws ChunkDecodeException {
         var fluid=SavedFluid.of(center);
         boolean covered=SavedFluid.of(samples.at(0,1,0))==fluid;
         float own=SavedFluid.ownHeight(center);
@@ -65,10 +65,12 @@ final class FluidGeometry {
         return SavedFluid.of(samples.at(x,1,z))==fluid?1:SavedFluid.ownHeight(state);
     }
     private static int weight(float height){return height<0?0:height>=.8f?10:1;}
-    float height(int x,int z){return corners[x+2*z];}
-    boolean flowing(){return flowing;}
+    public float height(int x,int z){return corners[x+2*z];}
+    public boolean flowing(){return flowing;}
+    public float flowSin(){return sin;}
+    public float flowCos(){return cos;}
 
-    Surface surface(Surface face,List<Surface> model) {
+    public Surface surface(Surface face,List<Surface> model) {
         boolean top=face.direction()==Direction.UP;
         if(face.direction()==Direction.DOWN)return face;
         var sprite=face;

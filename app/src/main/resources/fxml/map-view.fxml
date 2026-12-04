@@ -83,6 +83,8 @@
                 </HBox>
                 <Button fx:id="viewerConfirmButton" disable="true" mnemonicParsing="false"
                         onAction="#handleViewerConfirm" text="生成三维预览" styleClass="primary-action"/>
+                <Button fx:id="viewerExportButton" disable="true" mnemonicParsing="false"
+                        onAction="#handleViewerExport" text="导出 3D 模型…"/>
                 <Button fx:id="viewerCancelButton" managed="false" visible="false"
                         mnemonicParsing="false" onAction="#handleViewerCancel" text="取消生成"/>
             </FlowPane>

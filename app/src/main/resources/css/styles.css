@@ -283,7 +283,7 @@
     -fx-background-color: -mcwe-window;
     -fx-background-radius: 7;
 }
-.viewer-area-open {
+.viewer-area-open, .viewer-area-export {
     -fx-text-fill: -mcwe-accent;
     -fx-background-color: -mcwe-panel;
     -fx-border-color: -mcwe-edge;

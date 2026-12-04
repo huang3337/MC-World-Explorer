@@ -12,12 +12,26 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public final class VoxelSceneBuilder {
     private record DiagnosticWarningKey(MeshWarning.Code code,com.mcworldexplorer.voxel.resource.BlockResourceDiagnostic diagnostic) { }
     private final BlockTextureSet textures;
-    public VoxelSceneBuilder() { this(null); }
-    public VoxelSceneBuilder(BlockTextureSet textures) { this.textures = textures; }
+    private final MeshBuildOptions buildOptions;
+
+    public VoxelSceneBuilder() {
+        this(null, MeshBuildOptions.defaults());
+    }
+
+    public VoxelSceneBuilder(BlockTextureSet textures) {
+        this(textures, MeshBuildOptions.defaults());
+    }
+
+    public VoxelSceneBuilder(BlockTextureSet textures, MeshBuildOptions buildOptions) {
+        this.textures = textures;
+        this.buildOptions = Objects.requireNonNull(buildOptions, "buildOptions");
+    }
+
     public VoxelSceneResult build(VoxelAreaLoadResult area, CancellationSignal cancellation) {
         return build(area, cancellation, VoxelSceneBuildMonitor.NONE);
     }
@@ -33,7 +47,7 @@ public final class VoxelSceneBuilder {
         Map<ChunkCoordinate, ChunkLoadStatus> statuses = new LinkedHashMap<>();
         List<ChunkMeshSnapshot> meshes = new ArrayList<>();
         boolean cancelled = false;
-        ChunkMesher mesher = new ChunkMesher(textures);
+        ChunkMesher mesher = new ChunkMesher(textures, buildOptions);
 
         List<ChunkCoordinate> coordinates = area.target().coordinates();
         int completed = 0;
@@ -81,15 +95,25 @@ public final class VoxelSceneBuilder {
         double maxY = Double.NEGATIVE_INFINITY;
         double maxZ = Double.NEGATIVE_INFINITY;
         Map<Object, MeshWarning> warnings = new LinkedHashMap<>();
+        int totalBlockCount = 0;
+        int totalFaceCount = 0;
+        int totalVertexCount = 0;
+        int totalIndexCount = 0;
         for (ChunkMeshSnapshot mesh : meshes) {
-            double offsetX = mesh.worldOriginX() - anchorX;
-            double offsetZ = mesh.worldOriginZ() - anchorZ;
-            minX = Math.min(minX, mesh.bounds().minX() + offsetX);
-            minY = Math.min(minY, mesh.bounds().minY());
-            minZ = Math.min(minZ, mesh.bounds().minZ() + offsetZ);
-            maxX = Math.max(maxX, mesh.bounds().maxX() + offsetX);
-            maxY = Math.max(maxY, mesh.bounds().maxY());
-            maxZ = Math.max(maxZ, mesh.bounds().maxZ() + offsetZ);
+            totalBlockCount += mesh.blockCount();
+            totalFaceCount += mesh.faceCount();
+            if (mesh.vertexCount() > 0 && mesh.indexCount() > 0) {
+                totalVertexCount += mesh.vertexCount();
+                totalIndexCount += mesh.indexCount();
+                double offsetX = mesh.worldOriginX() - anchorX;
+                double offsetZ = mesh.worldOriginZ() - anchorZ;
+                minX = Math.min(minX, mesh.bounds().minX() + offsetX);
+                minY = Math.min(minY, mesh.bounds().minY());
+                minZ = Math.min(minZ, mesh.bounds().minZ() + offsetZ);
+                maxX = Math.max(maxX, mesh.bounds().maxX() + offsetX);
+                maxY = Math.max(maxY, mesh.bounds().maxY());
+                maxZ = Math.max(maxZ, mesh.bounds().maxZ() + offsetZ);
+            }
             for (MeshWarning warning : mesh.warnings()) {
                 Object warningKey = warning.diagnostic().isPresent()?new DiagnosticWarningKey(warning.code(),warning.diagnostic().orElseThrow()):(warning.code() == MeshWarning.Code.FALLBACK_BLOCK || warning.code() == MeshWarning.Code.TEXTURE_FALLBACK || warning.code() == MeshWarning.Code.MODEL_APPROXIMATION)
                         ? warning.code() + ":" + warning.detail()
@@ -106,16 +130,22 @@ public final class VoxelSceneBuilder {
                 }
             }
         }
+        if (totalVertexCount == 0 || totalIndexCount == 0 || !Double.isFinite(minX)) {
+            return null;
+        }
         MeshBounds bounds = new MeshBounds(minX, minY, minZ, maxX, maxY, maxZ);
         return new VoxelSceneSnapshot(
                 anchorX,
                 anchorZ,
                 meshes,
                 bounds,
-                meshes.stream().mapToInt(ChunkMeshSnapshot::blockCount).sum(),
-                meshes.stream().mapToInt(ChunkMeshSnapshot::faceCount).sum(),
-                meshes.stream().mapToInt(ChunkMeshSnapshot::vertexCount).sum(),
-                meshes.stream().mapToInt(ChunkMeshSnapshot::indexCount).sum(),
-                List.copyOf(warnings.values()), java.util.Optional.ofNullable(textures).map(BlockTextureSet::atlas));
+                totalBlockCount,
+                totalFaceCount,
+                totalVertexCount,
+                totalIndexCount,
+                List.copyOf(warnings.values()),
+                java.util.Optional.ofNullable(textures).map(BlockTextureSet::atlas),
+                java.util.Set.of(),
+                buildOptions);
     }
 }

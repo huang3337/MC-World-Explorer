@@ -110,6 +110,62 @@ class TextureAtlasTest {
         var frame=TextureAtlas.decodeResource(output.toByteArray(),Optional.of("{\"animation\":{\"width\":512,\"height\":512,\"frames\":[1]}}"));assertEquals(512,frame.getWidth());assertEquals(512,frame.getHeight());assertEquals(0xFF00FF00,frame.getRGB(0,0));
         assertThrows(IOException.class,()->TextureAtlas.decodeResource(png(1025,128),Optional.empty()));
     }
+
+    @Test void tracksSourceTextureEntriesAndExtractsBorderlessTilePixels() throws Exception {
+        BufferedImage image = new BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, 0xFF112233);
+        image.setRGB(1, 0, 0xFF445566);
+        image.setRGB(0, 1, 0xFF778899);
+        image.setRGB(1, 1, 0xFFAABBCC);
+
+        ResourceLocation stoneId = ResourceLocation.parse("minecraft:block/stone");
+        var builder = new TextureAtlas.Builder();
+        TextureAtlas.Tile tile = builder.add("stone_key", stoneId, image);
+        TextureAtlas atlas = builder.build();
+
+        assertEquals(1, atlas.entries().size());
+        TextureAtlas.TileEntry entry = atlas.entry("stone_key").orElseThrow();
+        assertEquals(stoneId, entry.sourceTexture());
+        assertEquals(tile, entry.tile());
+        assertEquals(entry, atlas.findEntry(tile).orElseThrow());
+        assertEquals(entry, atlas.findEntryAtPixel(tile.x(), tile.y()).orElseThrow());
+        assertTrue(atlas.findEntryAtPixel(tile.x() - 1, tile.y()).isEmpty(), "Extruded border pixel must not match");
+
+        int[] extractedPixels = atlas.extractTilePixels(tile);
+        assertArrayEquals(new int[]{0xFF112233, 0xFF445566, 0xFF778899, 0xFFAABBCC}, extractedPixels);
+
+        BufferedImage extractedImg = atlas.extractTileImage(tile);
+        assertEquals(2, extractedImg.getWidth());
+        assertEquals(2, extractedImg.getHeight());
+        assertEquals(0xFF112233, extractedImg.getRGB(0, 0));
+        assertEquals(0xFFAABBCC, extractedImg.getRGB(1, 1));
+    }
+
+    @Test void spatialGridIndexFindsEntriesAcrossBucketBoundariesAndRejectsOutOfBounds() throws Exception {
+        BufferedImage wide = new BufferedImage(32, 20, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage small = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        var builder = new TextureAtlas.Builder();
+        TextureAtlas.Tile wideTile = builder.add("wide", ResourceLocation.parse("minecraft:block/wide"), wide);
+        TextureAtlas.Tile smallTile = builder.add("small", ResourceLocation.parse("minecraft:block/small"), small);
+        TextureAtlas atlas = builder.build();
+
+        assertEquals("wide", atlas.findEntry(wideTile).orElseThrow().key());
+        assertEquals("small", atlas.findEntry(smallTile).orElseThrow().key());
+
+        // Crosses multiple 16px spatial buckets inside wideTile.
+        assertEquals("wide", atlas.findEntryAtPixel(wideTile.x(), wideTile.y()).orElseThrow().key());
+        assertEquals("wide", atlas.findEntryAtPixel(wideTile.x() + 17, wideTile.y() + 18).orElseThrow().key());
+        assertEquals("wide", atlas.findEntryAtPixel(wideTile.x() + 31, wideTile.y() + 19).orElseThrow().key());
+        assertEquals("small", atlas.findEntryAtPixel(smallTile.x() + 15, smallTile.y() + 15).orElseThrow().key());
+
+        // Extruded border and out-of-bounds pixels return empty.
+        assertTrue(atlas.findEntryAtPixel(wideTile.x() - 1, wideTile.y()).isEmpty());
+        assertTrue(atlas.findEntryAtPixel(smallTile.x() + 16, smallTile.y()).isEmpty());
+        assertTrue(atlas.findEntryAtPixel(-1, 0).isEmpty());
+        assertTrue(atlas.findEntryAtPixel(0, -1).isEmpty());
+        assertTrue(atlas.findEntryAtPixel(atlas.width(), 0).isEmpty());
+        assertTrue(atlas.findEntryAtPixel(0, atlas.height()).isEmpty());
+    }
     private static byte[] png(int w,int h) throws IOException {
         var output = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB),"png",output);

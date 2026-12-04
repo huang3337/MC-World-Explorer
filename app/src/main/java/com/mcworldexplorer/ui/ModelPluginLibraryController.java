@@ -79,7 +79,8 @@ final class ModelPluginLibraryController implements AutoCloseable {
     void installApproved(ExternalModelPluginPackage receipt,boolean update){run("正在安装模型插件…",()->store.install(receipt,update),this::accept,failure->{});}
     void uninstallApproved(ResourceLocation id){run("正在卸载模型插件…",()->store.uninstall(id),this::accept,failure->{});}
     void reload(){if(ready())run("正在重新检查模型插件…",()->store.restore(),this::accept,failure->{});else if(!closed&&!busy)initialize();}
-    void recoverForPreview(Runnable completed){run("正在恢复模型插件进程…",()->store.restore(),snapshot->{accept(snapshot);completed.run();},failure->{});}
+    void recoverForPreview(Runnable completed){recover(completed,failure->{});}
+    void recover(Runnable completed,Consumer<Exception> failed){run("正在恢复模型插件进程…",()->store.restore(),snapshot->{accept(snapshot);completed.run();},failed);}
     private void accept(ModelPluginStore.Snapshot snapshot){current=snapshot;applied.accept(snapshot);feedback.accept(snapshot.notices().isEmpty()?"模型插件设置已更新。":String.join("\n",snapshot.notices()));}
     private <T> void run(String message,Callable<T> work,Consumer<T> success,Consumer<Exception> failure){
         if(closed||busy||!idle.getAsBoolean()){failure.accept(new IllegalStateException("当前任务结束后再操作模型插件"));return;}

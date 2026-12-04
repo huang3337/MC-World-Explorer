@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -271,6 +272,34 @@ class VoxelPreviewCoordinatorTest {
         assertTrue(window.closed);
     }
 
+    @Test
+    void passesTargetProfileAndPreserveCameraFlagToViewerWindowContent() throws Exception {
+        FakeWindow window = new FakeWindow();
+        coordinator = coordinator(window, (request, cancellation, monitor) -> area(request.target()));
+
+        RecordingListener first = new RecordingListener();
+        ViewerRequest initial = request(0);
+        coordinator.start(initial, first);
+        first.success.get(3, TimeUnit.SECONDS);
+        assertNotNull(window.lastContent);
+        assertEquals(initial.target(), window.lastContent.target());
+        assertEquals(initial.profile(), window.lastContent.profile());
+        assertFalse(window.lastContent.preserveCameraOnReplace());
+
+        RecordingListener relocate = new RecordingListener();
+        ViewerRequest relocated = new ViewerRequest(
+                Path.of("world"), "Test", WorldDimension.OVERWORLD_ID, "主世界",
+                ChunkRectangle.target(1, 1, 3, 3),
+                ViewerPerformanceProfile.ENHANCED,
+                new ViewerMapReturnState(0, 0, 2, PreviewLayer.surfaceOverview()));
+        coordinator.start(relocated, relocate, true);
+        relocate.success.get(3, TimeUnit.SECONDS);
+        assertNotNull(window.lastContent);
+        assertEquals(relocated.target(), window.lastContent.target());
+        assertEquals(ViewerPerformanceProfile.ENHANCED, window.lastContent.profile());
+        assertTrue(window.lastContent.preserveCameraOnReplace());
+    }
+
     private VoxelPreviewCoordinator coordinator(
             ViewerWindow window,
             VoxelPreviewCoordinator.AreaLoader loader) {
@@ -320,11 +349,13 @@ class VoxelPreviewCoordinatorTest {
     private static final class FakeWindow implements ViewerWindow {
         private final AtomicInteger shown = new AtomicInteger();
         private final AtomicInteger cleared = new AtomicInteger();
+        private volatile ViewerWindowContent lastContent;
         @Override public void clear(){cleared.incrementAndGet();}
         private volatile boolean closed;
 
         @Override
         public void show(ViewerWindowContent content, Completion completion) {
+            this.lastContent = content;
             shown.incrementAndGet();
             completion.onShown();
         }

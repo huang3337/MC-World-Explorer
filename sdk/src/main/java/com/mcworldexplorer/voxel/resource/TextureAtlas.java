@@ -8,18 +8,69 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
 /** Nearest-filtered static PNG atlas, with a one-pixel extruded border per tile. */
 public final class TextureAtlas {
     public static final int MAX_IMAGE_SIZE = 1024;
     public static final int MAX_SIZE = 4096;
     public static final int MAX_TILES = 2048;
+    private static final int GRID_SHIFT = 4;
     private final int width, height, tileCount;
+    private final int gridWidth;
     private final int[] pixels;
+    private final List<TileEntry> entries;
+    private final Map<String, TileEntry> entriesByKey;
+    private final Map<Tile, TileEntry> entriesByTile;
+    private final TileEntry[][] pixelBuckets;
 
-    private TextureAtlas(int width, int height, int tileCount, int[] pixels) {
-        this.width = width; this.height = height; this.tileCount = tileCount; this.pixels = pixels;
+    private TextureAtlas(int width, int height, int tileCount, int[] pixels, List<TileEntry> entries) {
+        this.width = width;
+        this.height = height;
+        this.tileCount = tileCount;
+        this.pixels = pixels;
+        this.entries = List.copyOf(entries);
+        Map<String, TileEntry> byKey = new LinkedHashMap<>(this.entries.size());
+        Map<Tile, TileEntry> byTile = new LinkedHashMap<>(this.entries.size());
+        for (TileEntry entry : this.entries) {
+            byKey.put(entry.key(), entry);
+            byTile.putIfAbsent(entry.tile(), entry);
+        }
+        this.entriesByKey = Map.copyOf(byKey);
+        this.entriesByTile = Map.copyOf(byTile);
+        this.gridWidth = (width + ((1 << GRID_SHIFT) - 1)) >>> GRID_SHIFT;
+        int gridHeight = (height + ((1 << GRID_SHIFT) - 1)) >>> GRID_SHIFT;
+        @SuppressWarnings("unchecked")
+        java.util.ArrayList<TileEntry>[] buckets = new java.util.ArrayList[this.gridWidth * gridHeight];
+        for (TileEntry entry : this.entries) {
+            Tile tile = entry.tile();
+            if (tile.width() < 1 || tile.height() < 1) {
+                continue;
+            }
+            int gx0 = Math.max(0, tile.x() >>> GRID_SHIFT);
+            int gy0 = Math.max(0, tile.y() >>> GRID_SHIFT);
+            int gx1 = Math.min(this.gridWidth - 1, (tile.x() + tile.width() - 1) >>> GRID_SHIFT);
+            int gy1 = Math.min(gridHeight - 1, (tile.y() + tile.height() - 1) >>> GRID_SHIFT);
+            for (int gy = gy0; gy <= gy1; gy++) {
+                int rowOffset = gy * this.gridWidth;
+                for (int gx = gx0; gx <= gx1; gx++) {
+                    int idx = rowOffset + gx;
+                    if (buckets[idx] == null) {
+                        buckets[idx] = new java.util.ArrayList<>(2);
+                    }
+                    buckets[idx].add(entry);
+                }
+            }
+        }
+        this.pixelBuckets = new TileEntry[buckets.length][];
+        for (int i = 0; i < buckets.length; i++) {
+            if (buckets[i] != null) {
+                this.pixelBuckets[i] = buckets[i].toArray(TileEntry[]::new);
+            }
+        }
     }
     public int width() { return width; }
     public int height() { return height; }
@@ -27,6 +78,78 @@ public final class TextureAtlas {
     public int[] pixels() { return pixels.clone(); }
     public long estimatedBytes() { return (long) pixels.length * Integer.BYTES; }
     public record Tile(int x, int y, int width, int height) { }
+
+    /**
+     * Metadata associating an atlas {@link Tile} with its deduplication key and optional source texture ID.
+     */
+    public record TileEntry(String key, ResourceLocation sourceTexture, Tile tile) {
+        public TileEntry {
+            Objects.requireNonNull(key, "key");
+            Objects.requireNonNull(tile, "tile");
+        }
+    }
+
+    public List<TileEntry> entries() {
+        return entries;
+    }
+
+    public Optional<TileEntry> entry(String key) {
+        Objects.requireNonNull(key, "key");
+        return Optional.ofNullable(entriesByKey.get(key));
+    }
+
+    public Optional<TileEntry> findEntry(Tile tile) {
+        Objects.requireNonNull(tile, "tile");
+        return Optional.ofNullable(entriesByTile.get(tile));
+    }
+
+    public Optional<TileEntry> findEntryAtPixel(int pixelX, int pixelY) {
+        if (pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height) {
+            return Optional.empty();
+        }
+        int bucketIdx = (pixelY >>> GRID_SHIFT) * gridWidth + (pixelX >>> GRID_SHIFT);
+        TileEntry[] bucket = pixelBuckets[bucketIdx];
+        if (bucket == null) {
+            return Optional.empty();
+        }
+        for (TileEntry entry : bucket) {
+            Tile tile = entry.tile();
+            if (pixelX >= tile.x() && pixelX < tile.x() + tile.width()
+                    && pixelY >= tile.y() && pixelY < tile.y() + tile.height()) {
+                return Optional.of(entry);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Extracts raw ARGB pixels for {@code tile} excluding its 1-pixel extruded border.
+     */
+    public int[] extractTilePixels(Tile tile) {
+        Objects.requireNonNull(tile, "tile");
+        if (tile.width() < 1 || tile.height() < 1
+                || tile.x() < 0 || tile.y() < 0
+                || tile.x() + tile.width() > width
+                || tile.y() + tile.height() > height) {
+            throw new IllegalArgumentException("Tile out of atlas bounds: " + tile + " for " + width + "x" + height);
+        }
+        int[] result = new int[tile.width() * tile.height()];
+        for (int row = 0; row < tile.height(); row++) {
+            System.arraycopy(pixels, (tile.y() + row) * width + tile.x(), result, row * tile.width(), tile.width());
+        }
+        return result;
+    }
+
+    /**
+     * Extracts an independent {@link BufferedImage} ({@code TYPE_INT_ARGB}) for {@code tile}
+     * without its 1-pixel extruded border.
+     */
+    public BufferedImage extractTileImage(Tile tile) {
+        int[] tilePixels = extractTilePixels(tile);
+        BufferedImage image = new BufferedImage(tile.width(), tile.height(), BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, tile.width(), tile.height(), tilePixels, 0, tile.width());
+        return image;
+    }
 
     public static BufferedImage decode(byte[] png) throws IOException {return decode(png,true);}
     public static BufferedImage decode(byte[] png,boolean animationStrip) throws IOException {
@@ -111,9 +234,16 @@ public final class TextureAtlas {
     public static final class Builder {
         private final int[][] rows = new int[MAX_SIZE][];
         private final Map<String, Tile> tiles = new LinkedHashMap<>();
+        private final Map<String, TileEntry> entries = new LinkedHashMap<>();
         private int x, y, rowHeight;
 
         public Tile add(String key, BufferedImage image) throws IOException {
+            return add(key, null, image);
+        }
+
+        public Tile add(String key, ResourceLocation sourceTexture, BufferedImage image) throws IOException {
+            Objects.requireNonNull(key, "key");
+            Objects.requireNonNull(image, "image");
             Tile existing = tiles.get(key);
             if (existing != null) return existing;
             int w = image.getWidth(), h = image.getHeight();
@@ -131,7 +261,9 @@ public final class TextureAtlas {
                 rows[iy][x]=pixels[0];
                 rows[iy][x+w+1]=pixels[w-1];
             }
-            tiles.put(key, tile); x += w + 2; rowHeight = Math.max(rowHeight, h + 2);
+            tiles.put(key, tile);
+            entries.put(key, new TileEntry(key, sourceTexture, tile));
+            x += w + 2; rowHeight = Math.max(rowHeight, h + 2);
             return tile;
         }
         public TextureAtlas build() {
@@ -140,7 +272,7 @@ public final class TextureAtlas {
             int[] snapshot=new int[MAX_SIZE*height];
             for(int row=0;row<height;row++)
                 if(rows[row]!=null) System.arraycopy(rows[row],0,snapshot,row*MAX_SIZE,MAX_SIZE);
-            return new TextureAtlas(MAX_SIZE,height,tiles.size(),snapshot);
+            return new TextureAtlas(MAX_SIZE,height,tiles.size(),snapshot,List.copyOf(entries.values()));
         }
     }
 }

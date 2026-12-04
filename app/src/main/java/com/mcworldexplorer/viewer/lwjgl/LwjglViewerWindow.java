@@ -1,7 +1,10 @@
 package com.mcworldexplorer.viewer.lwjgl;
 
+import com.mcworldexplorer.viewer.ViewerPerformanceProfile;
+import com.mcworldexplorer.viewer.ViewerRelocateListener;
 import com.mcworldexplorer.viewer.ViewerWindow;
 import com.mcworldexplorer.viewer.ViewerWindowContent;
+import com.mcworldexplorer.voxel.data.ChunkRectangle;
 import com.mcworldexplorer.voxel.render.lwjgl.LwjglSceneRenderer;
 import org.lwjgl.glfw.GLFWErrorCallback;
 import org.lwjgl.opengl.GL;
@@ -61,6 +64,7 @@ public final class LwjglViewerWindow implements ViewerWindow {
 
     private final BlockingQueue<Command> commands = new LinkedBlockingQueue<>();
     private final AtomicBoolean closeRequested = new AtomicBoolean();
+    private final Object glfwWakeLock = new Object();
     private final Thread ownerThread;
 
     private GLFWErrorCallback errorCallback;
@@ -68,6 +72,9 @@ public final class LwjglViewerWindow implements ViewerWindow {
     private GlfwViewerOrbitController controller;
     private ViewerNavigationOverlay overlay;
     private ViewerNavigationOverlay targetOverlay;
+    private ViewerRelocateOverlay relocateOverlay;
+    private ViewerRelocateState relocateState;
+    private volatile ViewerRelocateListener relocateListener = ViewerRelocateListener.NONE;
     private ViewerTargetOutline targetOutline;
     private com.mcworldexplorer.voxel.mesh.MeshBounds targetBounds;
     private long targetAnchorX, targetAnchorZ;
@@ -81,6 +88,7 @@ public final class LwjglViewerWindow implements ViewerWindow {
     private ViewerOrbitCameraState.CameraPose lastTargetPose;
     private long window;
     private boolean glfwInitialized;
+    private boolean glfwWakeable;
     private boolean capabilitiesCreated;
 
     public LwjglViewerWindow() {
@@ -98,11 +106,44 @@ public final class LwjglViewerWindow implements ViewerWindow {
             return;
         }
         commands.offer(new ShowCommand(content, completion));
+        wakeOwnerLoop();
     }
 
     @Override
     public void clear() {
-        if (!closeRequested.get()) commands.offer(ClearCommand.INSTANCE);
+        if (!closeRequested.get()) {
+            commands.offer(ClearCommand.INSTANCE);
+            wakeOwnerLoop();
+        }
+    }
+
+    @Override
+    public void setRelocateListener(ViewerRelocateListener listener) {
+        this.relocateListener = listener == null ? ViewerRelocateListener.NONE : listener;
+    }
+
+    @Override
+    public void updateRelocateStatus(boolean loading, String statusText) {
+        if (!closeRequested.get()) {
+            commands.offer(new StatusCommand(loading, statusText));
+            wakeOwnerLoop();
+        }
+    }
+
+    @Override
+    public void updateProfile(ViewerPerformanceProfile profile) {
+        if (!closeRequested.get() && profile != null) {
+            commands.offer(new ProfileCommand(profile));
+            wakeOwnerLoop();
+        }
+    }
+
+    private void wakeOwnerLoop() {
+        synchronized (glfwWakeLock) {
+            if (glfwWakeable) {
+                org.lwjgl.glfw.GLFW.glfwPostEmptyEvent();
+            }
+        }
     }
 
     @Override
@@ -111,6 +152,7 @@ public final class LwjglViewerWindow implements ViewerWindow {
             return;
         }
         commands.offer(CloseCommand.INSTANCE);
+        wakeOwnerLoop();
         if (Thread.currentThread() == ownerThread) {
             return;
         }
@@ -128,15 +170,29 @@ public final class LwjglViewerWindow implements ViewerWindow {
     private void runLoop() {
         try {
             while (!closeRequested.get()) {
-                Command command = window == 0
+                Command command;
+                while ((command = window == 0
                         ? commands.poll(100, TimeUnit.MILLISECONDS)
-                        : commands.poll();
-                if (command != null) {
+                        : commands.poll()) != null) {
                     if (command == CloseCommand.INSTANCE) {
-                        break;
+                        return;
                     }
                     if (command == ClearCommand.INSTANCE) {
                         destroyWindow();
+                        break;
+                    }
+                    if (command instanceof StatusCommand statusCommand) {
+                        if (relocateState != null) {
+                            relocateState.setStatus(statusCommand.loading(), statusCommand.statusText());
+                            lastDraw = null;
+                        }
+                        continue;
+                    }
+                    if (command instanceof ProfileCommand profileCommand) {
+                        if (relocateState != null) {
+                            relocateState.updateProfile(profileCommand.profile());
+                            lastDraw = null;
+                        }
                         continue;
                     }
                     handleShow((ShowCommand) command);
@@ -170,16 +226,28 @@ public final class LwjglViewerWindow implements ViewerWindow {
                     return;
                 }
             } else {
+                long previousAnchorX = targetAnchorX;
+                long previousAnchorZ = targetAnchorZ;
                 if (!renderer.replace(
                         command.content().snapshot(), command.completion()::isCurrent)) {
                     return;
                 }
-                controller.reset(command.content().snapshot().bounds());
+                if (command.content().preserveCameraOnReplace()) {
+                    double deltaX = (double) (previousAnchorX - command.content().snapshot().anchorWorldX());
+                    double deltaZ = (double) (previousAnchorZ - command.content().snapshot().anchorWorldZ());
+                    controller.reanchor(command.content().snapshot().bounds(), deltaX, deltaZ);
+                } else {
+                    controller.reset(command.content().snapshot().bounds());
+                }
                 loadedArea = new ViewerLoadedArea(command.content().snapshot());
                 resetTargets(command.content().snapshot());
+                relocateState.syncScene(resolvedTarget(command.content()), command.content().profile());
+                relocateState.setStatus(false, "");
                 lastFrameNanos = System.nanoTime();
                 glfwSetWindowTitle(window, command.content().title());
-                glfwFocusWindow(window);
+                if (!command.content().preserveCameraOnReplace()) {
+                    glfwFocusWindow(window);
+                }
             }
             command.completion().onShown();
         } catch (Throwable failure) {
@@ -221,16 +289,27 @@ public final class LwjglViewerWindow implements ViewerWindow {
         if (!renderer.replace(content.snapshot(), completion::isCurrent)) {
             return false;
         }
-        controller = new GlfwViewerOrbitController(window, content.snapshot().bounds());
+        relocateState = new ViewerRelocateState();
+        relocateState.syncScene(resolvedTarget(content), content.profile());
+        controller = new GlfwViewerOrbitController(
+                window,
+                content.snapshot().bounds(),
+                relocateState,
+                this::dispatchRelocateRequest,
+                this::dispatchCancelRelocate);
         org.lwjgl.glfw.GLFW.glfwSetWindowRefreshCallback(window, handle -> lastDraw = null);
         loadedArea = new ViewerLoadedArea(content.snapshot());
         overlay = new ViewerNavigationOverlay();
         targetOverlay = new ViewerNavigationOverlay();
+        relocateOverlay = new ViewerRelocateOverlay();
         targetOutline = new ViewerTargetOutline();
         resetTargets(content.snapshot());
         lastFrameNanos = System.nanoTime();
         glfwShowWindow(window);
         glfwFocusWindow(window);
+        synchronized (glfwWakeLock) {
+            glfwWakeable = true;
+        }
         return true;
     }
 
@@ -279,8 +358,12 @@ public final class LwjglViewerWindow implements ViewerWindow {
             var pose = navigation.pose();
             var scaleX = stack.mallocFloat(1); var scaleY = stack.mallocFloat(1);
             org.lwjgl.glfw.GLFW.glfwGetWindowContentScale(window, scaleX, scaleY);
+            ViewerRelocateState.CameraLocation location = ViewerRelocateState.resolveCameraLocation(
+                    targetAnchorX, targetAnchorZ, pose, navigation.orbitMode());
+            String relocateSignature = relocateState.renderSignature(
+                    location, framebufferWidth, framebufferHeight, scaleY.get(0));
             var draw = new DrawState(pose, controller.state().distance(), navigation.controls(),
-                    navigation.speed(), framebufferWidth, framebufferHeight, scaleY.get(0));
+                    navigation.speed(), framebufferWidth, framebufferHeight, scaleY.get(0), relocateSignature);
             boolean queryTarget = !pose.equals(lastTargetPose) && (lastTargetPose == null
                     || now - lastTargetNanos >= 33_000_000L);
             if (draw.equals(lastDraw) && !queryTarget) {
@@ -307,7 +390,8 @@ public final class LwjglViewerWindow implements ViewerWindow {
             }
             targetOutline.draw(viewProjection, targetBounds, framebufferWidth, framebufferHeight);
             overlay.draw(framebufferWidth, framebufferHeight, draw.scale(), draw.controls(), status, true);
-            targetOverlay.drawTarget(framebufferWidth,framebufferHeight,scaleY.get(0),targetLines);
+            targetOverlay.drawTarget(framebufferWidth, framebufferHeight, scaleY.get(0), targetLines);
+            relocateOverlay.draw(framebufferWidth, framebufferHeight, scaleY.get(0), relocateState, location);
             glfwSwapBuffers(window);
             lastDraw = draw;
         }
@@ -322,6 +406,9 @@ public final class LwjglViewerWindow implements ViewerWindow {
     }
 
     private void destroyWindow() {
+        synchronized (glfwWakeLock) {
+            glfwWakeable = false;
+        }
         if (window == 0) {
             return;
         }
@@ -329,6 +416,7 @@ public final class LwjglViewerWindow implements ViewerWindow {
             if (controller != null) controller.release();
             if (overlay != null) overlay.close();
             if (targetOverlay != null) targetOverlay.close();
+            if (relocateOverlay != null) relocateOverlay.close();
             if (targetOutline != null) targetOutline.close();
             if (renderer != null) {
                 renderer.close();
@@ -336,7 +424,10 @@ public final class LwjglViewerWindow implements ViewerWindow {
         } finally {
             renderer = null;
             overlay = null;
-            targetOverlay = null; targets = null; previousTarget = null; targetLines = java.util.List.of();
+            targetOverlay = null;
+            relocateOverlay = null;
+            relocateState = null;
+            targets = null; previousTarget = null; targetLines = java.util.List.of();
             targetOutline = null; targetBounds = null;
             loadedArea = null;
             controller = null;
@@ -351,6 +442,9 @@ public final class LwjglViewerWindow implements ViewerWindow {
     }
 
     private void terminateGlfw() {
+        synchronized (glfwWakeLock) {
+            glfwWakeable = false;
+        }
         if (glfwInitialized) {
             glfwTerminate();
             glfwInitialized = false;
@@ -371,15 +465,71 @@ public final class LwjglViewerWindow implements ViewerWindow {
         }
     }
 
-    private record DrawState(ViewerOrbitCameraState.CameraPose pose, double distance, String controls,
-                             double speed, int width, int height, float scale) {}
+    private void dispatchRelocateRequest() {
+        if (controller == null || relocateState == null || relocateState.loading()) {
+            return;
+        }
+        var navigation = controller.navigation();
+        ViewerRelocateState.CameraLocation location = ViewerRelocateState.resolveCameraLocation(
+                targetAnchorX, targetAnchorZ, navigation.pose(), navigation.orbitMode());
+        ChunkRectangle nextTarget = relocateState.targetFor(location);
+        relocateState.setStatus(true, "正在请求重定位…");
+        lastDraw = null;
+        relocateListener.onRelocateRequested(nextTarget);
+    }
 
-    private sealed interface Command permits ShowCommand, CloseCommand, ClearCommand {
+    private void dispatchCancelRelocate() {
+        if (relocateState == null || !relocateState.loading()) {
+            return;
+        }
+        relocateState.setStatus(true, "正在取消重定位…");
+        lastDraw = null;
+        relocateListener.onCancelRelocate();
+    }
+
+    private static ChunkRectangle resolvedTarget(ViewerWindowContent content) {
+        if (content.target() != null) {
+            return content.target();
+        }
+        var chunks = content.snapshot().chunks();
+        if (chunks.isEmpty()) {
+            return null;
+        }
+        int minX = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (var chunk : chunks) {
+            minX = Math.min(minX, chunk.coordinate().x());
+            minZ = Math.min(minZ, chunk.coordinate().z());
+            maxX = Math.max(maxX, chunk.coordinate().x());
+            maxZ = Math.max(maxZ, chunk.coordinate().z());
+        }
+        return ChunkRectangle.target(minX, minZ, maxX, maxZ);
+    }
+
+    private record DrawState(
+            ViewerOrbitCameraState.CameraPose pose,
+            double distance,
+            String controls,
+            double speed,
+            int width,
+            int height,
+            float scale,
+            String relocateSignature) {}
+
+    private sealed interface Command permits ShowCommand, CloseCommand, ClearCommand, StatusCommand, ProfileCommand {
     }
 
     private record ShowCommand(
             ViewerWindowContent content,
             Completion completion) implements Command {
+    }
+
+    private record StatusCommand(boolean loading, String statusText) implements Command {
+    }
+
+    private record ProfileCommand(ViewerPerformanceProfile profile) implements Command {
     }
 
     private enum ClearCommand implements Command { INSTANCE }

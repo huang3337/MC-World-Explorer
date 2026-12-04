@@ -3,7 +3,7 @@ plugins {
     id 'org.openjfx.javafxplugin' version '0.1.0'
 }
 
-layout.buildDirectory = rootProject.layout.projectDirectory.dir('build/core-0.8.2/app')
+layout.buildDirectory = rootProject.layout.projectDirectory.dir('build/core-0.9.0/app')
 
 base {
     archivesName = 'MC-World-Explorer'

@@ -77,6 +77,10 @@ public final class VoxelPreviewCoordinator implements AutoCloseable {
     }
 
     public long start(ViewerRequest request, ViewerTaskListener listener) {
+        return start(request, listener, false);
+    }
+
+    public long start(ViewerRequest request, ViewerTaskListener listener, boolean preserveCameraOnReplace) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(listener, "listener");
         ActiveRequest previous;
@@ -87,9 +91,18 @@ public final class VoxelPreviewCoordinator implements AutoCloseable {
             if (previous != null) {
                 previous.cancel();
             }
-            current = new ActiveRequest(++nextRequestId, request, listener, resourcePath, resourceVersion,resourceInstance,modelRules);
+            current = new ActiveRequest(
+                    ++nextRequestId,
+                    request,
+                    listener,
+                    resourcePath,
+                    resourceVersion,
+                    resourceInstance,
+                    modelRules,
+                    preserveCameraOnReplace);
             active = current;
             cache.setProfile(request.profile());
+            window.updateProfile(request.profile());
             try {
                 executor.execute(() -> prepare(current));
             } catch (RejectedExecutionException e) {
@@ -119,6 +132,24 @@ public final class VoxelPreviewCoordinator implements AutoCloseable {
     public synchronized void setProfile(ViewerPerformanceProfile profile) {
         requireOpen();
         cache.setProfile(profile);
+        window.updateProfile(profile);
+    }
+
+    public void setRelocateListener(ViewerRelocateListener listener) {
+        Objects.requireNonNull(listener, "listener");
+        synchronized (this) {
+            requireOpen();
+        }
+        window.setRelocateListener(listener);
+    }
+
+    public void updateRelocateStatus(boolean loading, String statusText) {
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+        }
+        window.updateRelocateStatus(loading, statusText);
     }
 
     public synchronized java.util.List<ViewerAreaKey> cachedAreas() {
@@ -288,7 +319,7 @@ public final class VoxelPreviewCoordinator implements AutoCloseable {
                 notes.add(new com.mcworldexplorer.voxel.mesh.MeshWarning(com.mcworldexplorer.voxel.mesh.MeshWarning.Code.RESOURCE_CONTEXT,coordinate,archive.description()));
                 for(String detail:archive.originSamples())notes.add(new com.mcworldexplorer.voxel.mesh.MeshWarning(com.mcworldexplorer.voxel.mesh.MeshWarning.Code.RESOURCE_ORIGIN,coordinate,detail));
                 for(String detail:archive.warnings())notes.add(new com.mcworldexplorer.voxel.mesh.MeshWarning(com.mcworldexplorer.voxel.mesh.MeshWarning.Code.RESOURCE_WARNING,coordinate,detail));
-                snapshot=new VoxelSceneSnapshot(snapshot.anchorWorldX(),snapshot.anchorWorldZ(),snapshot.chunks(),snapshot.bounds(),snapshot.blockCount(),snapshot.faceCount(),snapshot.vertexCount(),snapshot.indexCount(),notes,snapshot.atlas(),confirmedModIds);
+                snapshot=new VoxelSceneSnapshot(snapshot.anchorWorldX(),snapshot.anchorWorldZ(),snapshot.chunks(),snapshot.bounds(),snapshot.blockCount(),snapshot.faceCount(),snapshot.vertexCount(),snapshot.indexCount(),notes,snapshot.atlas(),confirmedModIds,snapshot.buildOptions());
             }
             RegionSourceSignature after = signatureProvider.capture(key);
             if (!before.equals(after)) {
@@ -322,7 +353,12 @@ public final class VoxelPreviewCoordinator implements AutoCloseable {
         var previews = validateCachedPreviews(key.world(), key.dimensionId(), key.renderVersion(), request);
         ViewerTaskResult result = new ViewerTaskResult(
                 request.request(), snapshot, fromCache, failedChunks, previews);
-        window.show(new ViewerWindowContent(title(request.request()), snapshot),
+        window.show(new ViewerWindowContent(
+                        title(request.request()),
+                        snapshot,
+                        request.request().target(),
+                        request.request().profile(),
+                        request.preserveCameraOnReplace()),
                 new ViewerWindow.Completion() {
                     @Override
                     public boolean isCurrent() {
@@ -442,16 +478,27 @@ public final class VoxelPreviewCoordinator implements AutoCloseable {
         private final String resourceVersion;
         private final Path resourceInstance;
         private final ModelRuleRegistry rules;
+        private final boolean preserveCameraOnReplace;
         private volatile ViewerAreaKey key;
         private final AtomicBoolean cancelled = new AtomicBoolean();
 
-        private ActiveRequest(long id, ViewerRequest request, ViewerTaskListener listener, Path resourcePath, String resourceVersion,Path resourceInstance,ModelRuleRegistry rules) {
+        private ActiveRequest(
+                long id,
+                ViewerRequest request,
+                ViewerTaskListener listener,
+                Path resourcePath,
+                String resourceVersion,
+                Path resourceInstance,
+                ModelRuleRegistry rules,
+                boolean preserveCameraOnReplace) {
             this.id = id;
             this.request = request;
             this.listener = listener;
             this.resourcePath = resourcePath;
             this.resourceVersion = resourceVersion;
-            this.resourceInstance=resourceInstance;this.rules=rules;
+            this.resourceInstance = resourceInstance;
+            this.rules = rules;
+            this.preserveCameraOnReplace = preserveCameraOnReplace;
         }
 
         private long id() {
@@ -464,6 +511,10 @@ public final class VoxelPreviewCoordinator implements AutoCloseable {
 
         private ViewerTaskListener listener() {
             return listener;
+        }
+
+        private boolean preserveCameraOnReplace() {
+            return preserveCameraOnReplace;
         }
 
         private void cancel() {

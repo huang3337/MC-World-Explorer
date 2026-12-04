@@ -2,6 +2,7 @@ package com.mcworldexplorer.voxel.resource;
 
 import com.mcworldexplorer.voxel.data.SavedFluid;
 import com.mcworldexplorer.voxel.data.BlockState;
+import com.mcworldexplorer.voxel.mesh.MeshBuildOptions;
 import com.mcworldexplorer.voxel.mesh.RenderLayer;
 import com.mcworldexplorer.voxel.data.ChunkCoordinate;
 import com.mcworldexplorer.voxel.data.ChunkRectangle;
@@ -73,9 +74,9 @@ public final class BlockTextureSet {
     }
     private record PaintKey(ResourceLocation texture, int tint, float opacity, int argb, double brightness) { }
     private record SurfaceKey(List<Float> positions, List<Float> normal, boolean shaded, boolean fluid) { }
-    private record Painted(ModelGeometry.Quad quad, BufferedImage image, boolean shade, int element, String renderType, boolean fluid,
+    private record Painted(ModelGeometry.Quad quad, ResourceLocation texture, BufferedImage image, boolean shade, int element, String renderType, boolean fluid,
                            int tintIndex, int staticRgb,
-                           List<Float> overlayUv, BufferedImage overlayImage, String overlayRenderType, int overlayTintIndex, int overlayStaticRgb) { }
+                           List<Float> overlayUv, ResourceLocation overlayTexture, BufferedImage overlayImage, String overlayRenderType, int overlayTintIndex, int overlayStaticRgb) { }
     private final Map<BlockState, List<Surface>> models;
     private final VoxelAreaLoadResult contextArea;
     private final ModelRuleRegistry rules;
@@ -87,18 +88,21 @@ public final class BlockTextureSet {
     private final TextureAtlas atlas;
     private final boolean stateLimitReached;
     private final ClientResourceArchive.Fingerprint fingerprint;
+    private final MeshBuildOptions buildOptions;
     private Optional<Set<String>> fluidBarriers=Optional.empty();
     public Optional<Set<String>> fluidBarriers(){return fluidBarriers;}
     private AreaModelVariants weighted=new AreaModelVariants();
     private BlockTintPreparation tintPreparation=new BlockTintPreparation();
 
     private BlockTextureSet(Map<BlockState, List<Surface>> models, Map<BlockState, String> failures,
-                            TextureAtlas atlas, ClientResourceArchive.Fingerprint fingerprint, boolean stateLimitReached,Map<BlockState,List<String>> notes,VoxelAreaLoadResult area,ModelRuleRegistry rules,Map<BlockState,BlockModelResolver.Dependencies> contextDependencies,Map<BlockState,List<BlockResourceDiagnostic>> diagnostics) {
+                            TextureAtlas atlas, ClientResourceArchive.Fingerprint fingerprint, boolean stateLimitReached,Map<BlockState,List<String>> notes,VoxelAreaLoadResult area,ModelRuleRegistry rules,Map<BlockState,BlockModelResolver.Dependencies> contextDependencies,Map<BlockState,List<BlockResourceDiagnostic>> diagnostics, MeshBuildOptions buildOptions) {
         this.contextArea=area;this.rules=rules;this.contextDependencies=Map.copyOf(contextDependencies);this.contextualNames=contextDependencies.keySet().stream().map(BlockState::name).collect(java.util.stream.Collectors.toUnmodifiableSet());
         this.notes=Map.copyOf(notes);this.diagnostics=Map.copyOf(diagnostics);
         this.models = Map.copyOf(models); this.failures = Map.copyOf(failures);
         this.atlas = atlas; this.fingerprint = fingerprint; this.stateLimitReached = stateLimitReached;
+        this.buildOptions = Objects.requireNonNull(buildOptions, "buildOptions");
     }
+    public MeshBuildOptions buildOptions() { return buildOptions; }
     public List<String> notes(BlockState state){return notes.getOrDefault(state,List.of());}
     public List<BlockResourceDiagnostic> diagnostics(BlockState state){
         var known=diagnostics.get(state);if(known!=null)return known;
@@ -159,11 +163,16 @@ public final class BlockTextureSet {
     }
     public static BlockTextureSet load(BlockResourceSource archive, VoxelAreaLoadResult area, CancellationSignal cancel,
                                        ModelRuleRegistry rules, PreparationProgress progress) throws IOException {
+        return load(archive, area, cancel, rules, progress, MeshBuildOptions.defaults());
+    }
+    public static BlockTextureSet load(BlockResourceSource archive, VoxelAreaLoadResult area, CancellationSignal cancel,
+                                       ModelRuleRegistry rules, PreparationProgress progress, MeshBuildOptions buildOptions) throws IOException {
+        Objects.requireNonNull(buildOptions, "buildOptions");
         try(var batch=archive instanceof InstanceResourceSource instance ? instance.modelBatch() : null) {
-            return loadArea(archive,area,cancel,rules,progress);
+            return loadArea(archive,area,cancel,rules,progress,buildOptions);
         }
     }
-    private static BlockTextureSet loadArea(BlockResourceSource archive,VoxelAreaLoadResult area,CancellationSignal cancel,ModelRuleRegistry rules,PreparationProgress progress)throws IOException {
+    private static BlockTextureSet loadArea(BlockResourceSource archive,VoxelAreaLoadResult area,CancellationSignal cancel,ModelRuleRegistry rules,PreparationProgress progress,MeshBuildOptions buildOptions)throws IOException {
         progress.update("正在收集选区方块状态", 0, 0);
         Set<BlockState> states = new LinkedHashSet<>();
         Map<String,com.mcworldexplorer.voxel.data.BlockEntityData> entities=new HashMap<>();
@@ -181,6 +190,7 @@ public final class BlockTextureSet {
                     var uniform=section.uniformState();
                     if(!hasEntities && uniform.isPresent()){
                         check(cancel);
+                        if(buildOptions.isExcluded(uniform.get())) continue;
                         states.add(uniform.get());
                         if(states.size()>MAX_STATES)break collect;
                         continue;
@@ -188,10 +198,12 @@ public final class BlockTextureSet {
                     for (int y = 0; y < 16; y++) {
                         check(cancel);
                         for (int z=bounds.minZ(); z<=bounds.maxZ(); z++) for (int x=bounds.minX(); x<=bounds.maxX(); x++) {
+                            BlockState rawState = section.blockState(x, y, z);
+                            if (buildOptions.isExcluded(rawState)) continue;
                             long wx=(long)coordinate.x()*16+x,wz=(long)coordinate.z()*16+z;
                             int worldY=section.sectionY()*16+y;
                             var entity=result.chunk().blockEntity(wx,worldY,wz).orElse(null);
-                            BlockState state=visualState(section.blockState(x,y,z),entity);
+                            BlockState state=visualState(rawState,entity);
                             if(entity!=null&&state.properties().containsKey("__mcwe_entity"))entities.put(entity.fingerprint(),entity);
                             states.add(state);
                             // One extra actual state records overflow without retaining the whole area palette.
@@ -235,7 +247,7 @@ public final class BlockTextureSet {
                         for(int y=0;y<16;y++) {
                             check(cancel);
                             for(int z=bounds.minZ();z<=bounds.maxZ();z++)for(int x=bounds.minX();x<=bounds.maxX();x++) {
-                                var physical=section.blockState(x,y,z);if(!contextual.contains(physical.name()))continue;
+                                var physical=section.blockState(x,y,z);if(buildOptions.isExcluded(physical)||!contextual.contains(physical.name()))continue;
                                 long wx=(long)coordinate.x()*16+x,wz=(long)coordinate.z()*16+z;
                                 int wy=section.sectionY()*16+y;var entity=loaded.chunk().blockEntity(wx,wy,wz).orElse(null);
                                 var visual=visualState(physical,entity);var context=new ModelBlockContext(area,new ModelBlockContext.Position(wx,wy,wz),cancel);var selected=weighted.state(visual,wx,wy,wz);var dependency=dependencies.get(selected);if(dependency==null)continue;var key=contextKey(selected,context,dependency);
@@ -263,7 +275,7 @@ public final class BlockTextureSet {
                 ((BuiltinBlockModels)archive).note(state,"流体阻挡标签不可用，按相邻静态模型估算："+problem);
         }
         var tints=BlockTintPreparation.prepare((BuiltinBlockModels)archive,area,cancel,states,resolved,dependencies,weighted,rules);
-        var prepared=loadPrepared(archive,states,cancel,rules,resolved,area,dependencies,tints,progress);
+        var prepared=loadPrepared(archive,states,cancel,rules,resolved,area,dependencies,tints,progress,buildOptions);
         prepared.fluidBarriers=flowTag;
         prepared.weighted=weighted;prepared.tintPreparation=tints;return prepared;
     }
@@ -277,19 +289,26 @@ public final class BlockTextureSet {
     public static BlockTextureSet load(BlockResourceSource archive, Collection<BlockState> requested,
                                        CancellationSignal cancel) throws IOException {return load(archive,requested,cancel,ModelRuleRegistry.defaults());}
     public static BlockTextureSet load(BlockResourceSource archive,Collection<BlockState> requested,CancellationSignal cancel,ModelRuleRegistry rules)throws IOException {
-        return loadPrepared(archive,requested,cancel,rules,Map.of(),null,Map.of(),new BlockTintPreparation(),PreparationProgress.NONE);
+        return load(archive, requested, cancel, rules, MeshBuildOptions.defaults());
+    }
+    public static BlockTextureSet load(BlockResourceSource archive, Collection<BlockState> requested, CancellationSignal cancel,
+                                       ModelRuleRegistry rules, MeshBuildOptions buildOptions) throws IOException {
+        Objects.requireNonNull(buildOptions, "buildOptions");
+        return loadPrepared(archive,requested,cancel,rules,Map.of(),null,Map.of(),new BlockTintPreparation(),PreparationProgress.NONE,buildOptions);
     }
     private static BlockTextureSet loadPrepared(BlockResourceSource archive,Collection<BlockState> requested,CancellationSignal cancel,ModelRuleRegistry rules,
             Map<BlockState,BlockModelResolver.Result> resolved,VoxelAreaLoadResult area,Map<BlockState,BlockModelResolver.Dependencies> contextDependencies,
-            BlockTintPreparation tintPreparation,PreparationProgress progress)throws IOException {
+            BlockTintPreparation tintPreparation,PreparationProgress progress,MeshBuildOptions buildOptions)throws IOException {
         Objects.requireNonNull(rules);
         Objects.requireNonNull(archive); Objects.requireNonNull(requested); Objects.requireNonNull(cancel);
+        Objects.requireNonNull(buildOptions, "buildOptions");
         if(!(archive instanceof BuiltinBlockModels))archive=new BuiltinBlockModels(archive,Map.of());
         Set<BlockState> states = new LinkedHashSet<>();
         boolean limited = false;
         for (BlockState state : requested) {
             check(cancel);
             Objects.requireNonNull(state);
+            if (buildOptions.isExcluded(state)) continue;
             if (states.contains(state)) continue;
             if (states.size() >= MAX_STATES) { limited = true; break; }
             states.add(state);
@@ -299,7 +318,8 @@ public final class BlockTextureSet {
         var builder = new TextureAtlas.Builder();
         Map<TextureAtlas.Tile,RenderLayer> alphaLayers=new HashMap<>();
         Map<ResourceLocation, BufferedImage> images = new HashMap<>();
-        Map<BufferedImage, TextureAtlas.Tile> atlasTiles = new IdentityHashMap<>();
+        Map<BufferedImage, BufferedImage> solidifiedLeaves = new IdentityHashMap<>();
+        Map<BufferedImage, Map<String, TextureAtlas.Tile>> atlasTiles = new IdentityHashMap<>();
         Map<BlockState, List<Pending>> pending = new LinkedHashMap<>();
         Map<BlockState, String> failures = new HashMap<>();
         Map<BlockState,List<String>> notes=new HashMap<>();
@@ -323,6 +343,7 @@ public final class BlockTextureSet {
             if(bakeLighting)stateNotes.add("面亮度与方向覆盖应用于静态光照；未模拟世界光照、昼夜变化与环境遮蔽");
             if(!stateNotes.isEmpty())notes.put(state,List.copyOf(stateNotes));
             String unboundNote=null;
+            boolean solidLeafState = buildOptions.solidLeaves() && MeshBuildOptions.isLeafBlock(state.name());
             try {
                 if(model.faces().size()>faceBudget) throw new PreparationFailure("LIMIT_EXCEEDED","本次模型面准备超过 32768 项预算");
                 Map<SurfaceKey,Painted> painted = new LinkedHashMap<>();
@@ -381,8 +402,8 @@ public final class BlockTextureSet {
                             var key=new SurfaceKey(quad.positions(),quad.normal(),shaded,fluid);
                             var previous=painted.get(key);
                             if(previous==null){
-                                painted.put(key,new Painted(quad,base,shaded,elementBase+face.layer(),renderType,fluid,
-                                        dynamicTint,staticRgb,List.of(),null,null,-1,0xFFFFFF));
+                                painted.put(key,new Painted(quad,face.texture(),base,shaded,elementBase+face.layer(),renderType,fluid,
+                                        dynamicTint,staticRgb,List.of(),null,null,null,-1,0xFFFFFF));
                             } else if (bakeLighting && previous.overlayImage() == null && previous.tintIndex() < 0 && dynamicTint < 0
                                     && previous.quad().uv().equals(quad.uv())) {
                                 long combinedBytes=(long)Math.max(previous.image().getWidth(),base.getWidth())*Math.max(previous.image().getHeight(),base.getHeight())*4;
@@ -393,16 +414,19 @@ public final class BlockTextureSet {
                                         : isSolidRenderType(renderType) && alphaLayer(base) == RenderLayer.OPAQUE ? renderType
                                         : "minecraft:translucent".equals(previous.renderType()) || "minecraft:translucent".equals(renderType) ? "minecraft:translucent"
                                         : previous.renderType() != null ? previous.renderType() : renderType;
-                                painted.put(key,new Painted(quad,combined,shaded,previous.element(),combinedRenderType,fluid,
-                                        -1,0xFFFFFF,List.of(),null,null,-1,0xFFFFFF));
+                                ResourceLocation combinedTexture = Objects.equals(previous.texture(), face.texture())
+                                        ? previous.texture()
+                                        : generatedCompositeTexture(previous.texture(), face.texture());
+                                painted.put(key,new Painted(quad,combinedTexture,combined,shaded,previous.element(),combinedRenderType,fluid,
+                                        -1,0xFFFFFF,List.of(),null,null,null,-1,0xFFFFFF));
                             } else if (previous.overlayImage() == null) {
-                                painted.put(key,new Painted(previous.quad(),previous.image(),previous.shade(),previous.element(),
+                                painted.put(key,new Painted(previous.quad(),previous.texture(),previous.image(),previous.shade(),previous.element(),
                                         previous.renderType(),previous.fluid(),previous.tintIndex(),previous.staticRgb(),
-                                        quad.uv(),base,renderType,dynamicTint,staticRgb));
+                                        quad.uv(),face.texture(),base,renderType,dynamicTint,staticRgb));
                             } else {
                                 String extraRenderType = isSolidRenderType(renderType) ? "minecraft:cutout" : renderType;
-                                extraPainted.add(new Painted(quad,base,shaded,-1,extraRenderType,fluid,
-                                        dynamicTint,staticRgb,List.of(),null,null,-1,0xFFFFFF));
+                                extraPainted.add(new Painted(quad,face.texture(),base,shaded,-1,extraRenderType,fluid,
+                                        dynamicTint,staticRgb,List.of(),null,null,null,-1,0xFFFFFF));
                             }
                             if(painted.size()+extraPainted.size()>faceBudget)throw new PreparationFailure("LIMIT_EXCEEDED","UV 展开后的模型面超过本次 32768 面预算");
                         }
@@ -413,17 +437,18 @@ public final class BlockTextureSet {
                 List<Painted> allPainted = new ArrayList<>(painted.values());
                 allPainted.addAll(extraPainted);
                 for(var paint:allPainted) {
-                    var tile=atlasTiles.get(paint.image());
-                    if(tile==null){tile=builder.add(imageKey(paint.image()),paint.image());atlasTiles.put(paint.image(),tile);}
+                    boolean solidifyFace = solidLeafState && !paint.fluid();
+                    BufferedImage baseImage = solidifyFace
+                            ? solidifiedLeaves.computeIfAbsent(paint.image(), BlockTextureSet::solidifyLeafImage)
+                            : paint.image();
+                    var tile = getOrAddTile(builder, atlasTiles, baseImage, paint.texture(), solidifyFace);
                     TextureAtlas.Tile overlayTile = null;
                     if (paint.overlayImage() != null) {
-                        overlayTile = atlasTiles.get(paint.overlayImage());
-                        if (overlayTile == null) {
-                            overlayTile = builder.add(imageKey(paint.overlayImage()), paint.overlayImage());
-                            atlasTiles.put(paint.overlayImage(), overlayTile);
-                        }
+                        overlayTile = getOrAddTile(builder, atlasTiles, paint.overlayImage(), paint.overlayTexture(), false);
                     }
-                    RenderLayer layer = material(paint.image(), paint.overlayImage(), paint.renderType(), paint.overlayRenderType(), tile, overlayTile, alphaLayers);
+                    RenderLayer layer = solidifyFace
+                            ? RenderLayer.OPAQUE
+                            : material(baseImage, paint.overlayImage(), paint.renderType(), paint.overlayRenderType(), tile, overlayTile, alphaLayers);
                     surfaces.add(new Pending(paint.quad(),tile,paint.shade(),layer,paint.element(),paint.fluid(),
                             paint.tintIndex(),paint.staticRgb(),paint.overlayUv(),overlayTile,paint.overlayTintIndex(),paint.overlayStaticRgb()));
                 }
@@ -476,7 +501,87 @@ public final class BlockTextureSet {
         }
         check(cancel);
         archive.validate();
-        return new BlockTextureSet(models, failures, atlas, archive.fingerprint(), limited,notes,area,rules,contextDependencies,diagnostics);
+        return new BlockTextureSet(models, failures, atlas, archive.fingerprint(), limited,notes,area,rules,contextDependencies,diagnostics,buildOptions);
+    }
+
+    private static TextureAtlas.Tile getOrAddTile(
+            TextureAtlas.Builder builder,
+            Map<BufferedImage, Map<String, TextureAtlas.Tile>> atlasTiles,
+            BufferedImage image,
+            ResourceLocation sourceTexture,
+            boolean solidLeaf) throws IOException {
+        String sourceKey = (sourceTexture != null ? sourceTexture.toString() : "mcwe_generated:unknown")
+                + (solidLeaf ? "#solid" : "");
+        Map<String, TextureAtlas.Tile> bySource = atlasTiles.computeIfAbsent(image, ignored -> new HashMap<>());
+        TextureAtlas.Tile tile = bySource.get(sourceKey);
+        if (tile == null) {
+            String key = sourceKey + ":" + imageKey(image);
+            tile = builder.add(key, sourceTexture, image);
+            bySource.put(sourceKey, tile);
+        }
+        return tile;
+    }
+
+    private static ResourceLocation generatedCompositeTexture(ResourceLocation base, ResourceLocation overlay) {
+        String raw = "composite/" + base.namespace() + "/" + base.path() + "__" + overlay.namespace() + "/" + overlay.path();
+        if (raw.length() <= 512) {
+            return new ResourceLocation("mcwe_generated", raw);
+        }
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            digest.update(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return new ResourceLocation("mcwe_generated", "composite/" + java.util.HexFormat.of().formatHex(digest.digest()));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    static BufferedImage solidifyLeafImage(BufferedImage source) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int[] pixels = source.getRGB(0, 0, width, height, null, 0, width);
+        boolean hasNonOpaque = false;
+        long sumR = 0;
+        long sumG = 0;
+        long sumB = 0;
+        int opaqueCount = 0;
+        for (int argb : pixels) {
+            int a = (argb >>> 24) & 0xFF;
+            if (a < 255) {
+                hasNonOpaque = true;
+            }
+            if (a > 0) {
+                sumR += (argb >>> 16) & 0xFF;
+                sumG += (argb >>> 8) & 0xFF;
+                sumB += argb & 0xFF;
+                opaqueCount++;
+            }
+        }
+        if (!hasNonOpaque) {
+            return source;
+        }
+        int darkR = opaqueCount > 0 ? Math.clamp(Math.round((sumR / (double) opaqueCount) * 0.35), 0, 255) : 38;
+        int darkG = opaqueCount > 0 ? Math.clamp(Math.round((sumG / (double) opaqueCount) * 0.35), 0, 255) : 38;
+        int darkB = opaqueCount > 0 ? Math.clamp(Math.round((sumB / (double) opaqueCount) * 0.35), 0, 255) : 38;
+        int solidDark = 0xFF000000 | (darkR << 16) | (darkG << 8) | darkB;
+
+        BufferedImage output = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        int[] outPixels = ((java.awt.image.DataBufferInt) output.getRaster().getDataBuffer()).getData();
+        for (int i = 0; i < pixels.length; i++) {
+            int argb = pixels[i];
+            int a = (argb >>> 24) & 0xFF;
+            if (a == 255) {
+                outPixels[i] = argb;
+            } else if (a == 0) {
+                outPixels[i] = solidDark;
+            } else {
+                int r = (((argb >>> 16) & 0xFF) * a + darkR * (255 - a) + 127) / 255;
+                int g = (((argb >>> 8) & 0xFF) * a + darkG * (255 - a) + 127) / 255;
+                int b = ((argb & 0xFF) * a + darkB * (255 - a) + 127) / 255;
+                outPixels[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
+            }
+        }
+        return output;
     }
 
     private static List<Float> atlasUv(List<Float> quadUv, TextureAtlas.Tile tile, TextureAtlas atlas) {

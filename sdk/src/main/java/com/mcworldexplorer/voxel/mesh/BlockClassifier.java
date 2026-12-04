@@ -119,6 +119,10 @@ public final class BlockClassifier {
     }
 
     public static BlockRenderClass classify(BlockState state) {
+        return classify(state, false);
+    }
+
+    public static BlockRenderClass classify(BlockState state, boolean solidLeaves) {
         if (state == null) {
             throw new IllegalArgumentException("state must not be null");
         }
@@ -139,6 +143,13 @@ public final class BlockClassifier {
                     RenderLayer.TRANSLUCENT,
                     BlockColorPalette.resolve(name).rgb(),
                     0.52f);
+        }
+        if (solidLeaves && MeshBuildOptions.isLeafBlock(name)) {
+            return new BlockRenderClass(
+                    BlockRenderClass.Kind.OPAQUE,
+                    RenderLayer.OPAQUE,
+                    BlockColorPalette.resolve(name).rgb(),
+                    1.0f);
         }
         if (CUTOUT.contains(name)) {
             return new BlockRenderClass(

@@ -10,6 +10,7 @@ import com.mcworldexplorer.voxel.io.CancellationSignal;
 import com.mcworldexplorer.voxel.mesh.ChunkMeshSnapshot;
 import com.mcworldexplorer.voxel.mesh.MeshBatch;
 import com.mcworldexplorer.voxel.mesh.MeshBounds;
+import com.mcworldexplorer.voxel.mesh.MeshBuildOptions;
 import com.mcworldexplorer.voxel.mesh.MeshWarning;
 import com.mcworldexplorer.voxel.mesh.RenderLayer;
 import com.mcworldexplorer.voxel.mesh.VoxelSceneSnapshot;
@@ -21,8 +22,11 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -169,10 +173,7 @@ class SceneExportAbstractionTest {
         VoxelSceneSnapshot scene = buildNonZeroAnchorScene();
         List<SceneExportOptions> unsupported = List.of(
                 SceneExportOptions.builder().granularity(ExportGranularity.PER_BLOCK_INSTANCED).build(),
-                SceneExportOptions.builder().textureMode(ExportTextureMode.SEPARATE_TEXTURES).build(),
-                SceneExportOptions.builder().capSelectionBoundaries(true).build(),
-                SceneExportOptions.builder().solidLeaves(true).build(),
-                SceneExportOptions.builder().excludeBlockId("minecraft:bedrock").build());
+                SceneExportOptions.builder().textureMode(ExportTextureMode.SEPARATE_TEXTURES).build());
 
         for (int i = 0; i < unsupported.size(); i++) {
             SceneExportOptions opts = unsupported.get(i);
@@ -182,11 +183,78 @@ class SceneExportAbstractionTest {
             assertFalse(Files.exists(targetDir), "Must not create directory when options are unsupported");
         }
 
+        List<SceneExportOptions> mismatchedMeshOptions = List.of(
+                SceneExportOptions.builder().capSelectionBoundaries(true).build(),
+                SceneExportOptions.builder().solidLeaves(true).build(),
+                SceneExportOptions.builder().excludeBlockId("minecraft:bedrock").build());
+        for (int i = 0; i < mismatchedMeshOptions.size(); i++) {
+            SceneExportOptions opts = mismatchedMeshOptions.get(i);
+            Path targetDir = tempDir.resolve("mismatched_" + i);
+            assertThrows(IllegalArgumentException.class,
+                    () -> WavefrontObjExporter.instance().exportScene(scene, targetDir, "never_created", opts));
+            assertFalse(Files.exists(targetDir), "Must not create directory when snapshot buildOptions mismatch");
+        }
+
         for (String badId : List.of("", "  ", "stone", "minecraft:", ":stone", "MINECRAFT:stone", "minecraft:stone\\bar")) {
             assertThrows(IllegalArgumentException.class,
                     () -> SceneExportOptions.builder().excludeBlockId(badId),
                     () -> "Expected rejection for block ID: " + badId);
         }
+    }
+
+    @Test
+    void formatEnumAndMcWorldExportWithMeshOptionsAndProgressWorkEndToEnd() throws Exception {
+        assertEquals("obj", SceneExportFormat.WAVEFRONT_OBJ.primaryExtension());
+        assertEquals("glb", SceneExportFormat.GLB.primaryExtension());
+        assertEquals("glTF 2.0 Binary (.glb)", SceneExportFormat.GLB.displayName());
+        assertEquals("gltf", SceneExportFormat.GLTF.primaryExtension());
+        assertEquals("glTF 2.0 (.gltf + .bin)", SceneExportFormat.GLTF.displayName());
+
+        assertSame(WavefrontObjExporter.instance(), SceneExporter.forFormat(SceneExportFormat.WAVEFRONT_OBJ));
+        assertSame(GltfSceneExporter.glb(), SceneExporter.forFormat(SceneExportFormat.GLB));
+        assertSame(GltfSceneExporter.gltf(), SceneExporter.forFormat(SceneExportFormat.GLTF));
+        assertThrows(NullPointerException.class, () -> SceneExporter.forFormat(null));
+
+        Path worldDir = createSyntheticWorld(tempDir.resolve("mesh_opts_world"));
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        SceneBuildRequest req = SceneBuildRequest.builder(ChunkRectangle.target(0, 0, 0, 0))
+                .meshBuildOptions(MeshBuildOptions.builder().build())
+                .build();
+        SceneExportOptions opts = SceneExportOptions.builder()
+                .originMode(ExportOriginMode.CENTERED)
+                .capSelectionBoundaries(true)
+                .solidLeaves(true)
+                .excludeBlockId("minecraft:bedrock")
+                .writeMetadataSidecar(true)
+                .build();
+
+        Set<SceneExportProgress.Stage> seenStages = EnumSet.noneOf(SceneExportProgress.Stage.class);
+        Path outDir = tempDir.resolve("opts_export");
+        SceneExportResult result = world.exportScene(
+                req,
+                outDir,
+                "stone_opts",
+                opts,
+                (stage, completed, total, message) -> {
+                    assertNotNull(stage);
+                    assertNotNull(message);
+                    seenStages.add(stage);
+                });
+
+        assertTrue(Files.isRegularFile(result.primaryFile()));
+        Path sidecar = result.metadataFile().orElseThrow();
+        assertTrue(Files.isRegularFile(sidecar));
+
+        assertTrue(seenStages.contains(SceneExportProgress.Stage.LOADING_CHUNKS));
+        assertTrue(seenStages.contains(SceneExportProgress.Stage.BUILDING_MESH));
+        assertTrue(seenStages.contains(SceneExportProgress.Stage.WRITING_EXPORT));
+        assertTrue(seenStages.contains(SceneExportProgress.Stage.COMMITTING));
+
+        JsonObject meta = JsonParser.parseString(Files.readString(sidecar, StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject optsJson = meta.getAsJsonObject("options");
+        assertTrue(optsJson.get("capSelectionBoundaries").getAsBoolean());
+        assertTrue(optsJson.get("solidLeaves").getAsBoolean());
+        assertEquals("minecraft:bedrock", optsJson.getAsJsonArray("excludedBlockIds").get(0).getAsString());
     }
 
     @Test
