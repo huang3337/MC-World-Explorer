@@ -331,6 +331,44 @@ class GltfInstancedExportTest {
         assertDirectoryClean(cancelWriteDir);
     }
 
+    @Test
+    void yRangeClipsInstancedExportAndReducesBlockCountBelowLimit() throws Exception {
+        Path worldDir = tempDir.resolve("yrange_inst_world");
+        Files.createDirectories(worldDir.resolve("region"));
+        writeLevelDat(worldDir, "Y Range Instanced World");
+        Path region = worldDir.resolve("region/r.0.0.mca");
+        // 3 chunks x 22 uniform stone sections (-4..17) = 270,336 blocks (> 250,000 limit without clipping)
+        for (int cx = 0; cx < 3; cx++) {
+            writeUniformSectionsChunk(region, cx, 0, "minecraft:stone", -4, 17);
+        }
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        SceneBuildRequest req = SceneBuildRequest.builder(ChunkRectangle.target(0, 0, 2, 0)).build();
+
+        // Clip to Y=[0, 31] -> 2 sections per chunk -> 3 * 2 * 4096 = 24,576 blocks
+        SceneExportOptions clippedOpts = SceneExportOptions.builder()
+                .granularity(ExportGranularity.PER_BLOCK_INSTANCED)
+                .yRange(0, 31)
+                .writeMetadataSidecar(true)
+                .build();
+        Path outDir = tempDir.resolve("yrange_inst_out");
+        SceneExportResult res = world.exportScene(req, outDir, "clipped_inst", GltfSceneExporter.glb(), clippedOpts);
+        ParsedGltf parsed = parseGlb(Files.readAllBytes(res.primaryFile()));
+        verifyInstancingContract(parsed.json(), parsed.bin(), 24_576L);
+
+        JsonObject stoneNode = findSingleNodeByBlockId(parsed.json(), "minecraft:stone");
+        JsonArray worldPos = stoneNode.getAsJsonObject("extras").getAsJsonArray("worldPositions");
+        for (int i = 0; i < worldPos.size(); i += 3) {
+            int y = worldPos.get(i + 1).getAsInt();
+            assertTrue(y >= 0 && y <= 31, "Clipped world Y out of [0, 31]: " + y);
+        }
+
+        JsonObject meta = JsonParser.parseString(
+                Files.readString(res.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(0, meta.getAsJsonObject("options").get("minY").getAsInt());
+        assertEquals(31, meta.getAsJsonObject("options").get("maxY").getAsInt());
+        assertEquals(24_576L, meta.getAsJsonObject("statistics").get("instanceCount").getAsLong());
+    }
+
     private static void verifyInstancingContract(JsonObject root, byte[] bin, long expectedTotalInstances) {
         assertEquals("2.0", root.getAsJsonObject("asset").get("version").getAsString());
         assertFalse(root.has("extensionsRequired"));

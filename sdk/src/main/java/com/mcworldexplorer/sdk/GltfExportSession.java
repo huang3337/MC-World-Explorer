@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.mcworldexplorer.voxel.io.CancellationSignal;
 import com.mcworldexplorer.voxel.mesh.ChunkMeshSnapshot;
 import com.mcworldexplorer.voxel.mesh.MeshBatch;
+import com.mcworldexplorer.voxel.mesh.MeshBounds;
 import com.mcworldexplorer.voxel.mesh.MeshWarning;
 import com.mcworldexplorer.voxel.mesh.RenderLayer;
 import com.mcworldexplorer.voxel.mesh.VoxelSceneSnapshot;
@@ -96,6 +97,8 @@ final class GltfExportSession implements AutoCloseable {
     private final List<Map<String, Object>> meshes = new ArrayList<>();
     private final List<ChunkNodeRecord> chunkNodes = new ArrayList<>();
     private final List<InstancedNodeRecord> instancedNodes = new ArrayList<>();
+    private final List<BlockGroupRecord> blockNodeGroups = new ArrayList<>();
+    private final List<BlockTypeNodeRecord> blockTypeNodes = new ArrayList<>();
     private final List<TexCoordPatchSpan> texCoordPatchSpans = new ArrayList<>();
 
     private final Map<MaterialKey, Integer> materialIndices = new LinkedHashMap<>();
@@ -106,6 +109,7 @@ final class GltfExportSession implements AutoCloseable {
 
     private boolean usesUnlitExtension;
     private boolean usesGpuInstancingExtension;
+    private int prototypeMeshCount;
     private int totalVertices;
     private int totalFaces;
     private long totalInstanceCount;
@@ -201,25 +205,10 @@ final class GltfExportSession implements AutoCloseable {
         summaryBuilder.addChunk(chunk);
         processedChunkCount++;
 
-        List<Map<String, Object>> primitives = new ArrayList<>();
-        for (MeshBatch batch : chunk.batches()) {
-            checkCancelled(cancellation);
-            if (batch.vertexCount() == 0 || batch.indexCount() == 0) {
-                continue;
-            }
-            if (!batch.textured()) {
-                primitives.add(writeSolidBatch(batch));
-            } else {
-                if (sourceAtlas == null) {
-                    throw new IOException("Textured scene snapshot is missing source TextureAtlas");
-                }
-                if (options.textureMode() == ExportTextureMode.BAKED_ATLAS) {
-                    primitives.add(writeBakedAtlasBatch(batch));
-                } else {
-                    writeSeparateTextureBatch(batch, primitives);
-                }
-            }
-        }
+        List<Map<String, Object>> primitives = writeMeshBatches(
+                chunk.batches(),
+                "Textured scene snapshot is missing source TextureAtlas",
+                cancellation);
 
         if (!primitives.isEmpty()) {
             int meshIndex = meshes.size();
@@ -263,25 +252,10 @@ final class GltfExportSession implements AutoCloseable {
             throw new IllegalArgumentException("instanceBiomeRgb length must match instanceCount");
         }
 
-        List<Map<String, Object>> primitives = new ArrayList<>();
-        for (MeshBatch batch : prototypeBatches) {
-            checkCancelled(cancellation);
-            if (batch.vertexCount() == 0 || batch.indexCount() == 0) {
-                continue;
-            }
-            if (!batch.textured()) {
-                primitives.add(writeSolidBatch(batch));
-            } else {
-                if (sourceAtlas == null) {
-                    throw new IOException("Textured instanced prototype is missing source TextureAtlas");
-                }
-                if (options.textureMode() == ExportTextureMode.BAKED_ATLAS) {
-                    primitives.add(writeBakedAtlasBatch(batch));
-                } else {
-                    writeSeparateTextureBatch(batch, primitives);
-                }
-            }
-        }
+        List<Map<String, Object>> primitives = writeMeshBatches(
+                prototypeBatches,
+                "Textured instanced prototype is missing source TextureAtlas",
+                cancellation);
         if (primitives.isEmpty()) {
             return;
         }
@@ -296,6 +270,121 @@ final class GltfExportSession implements AutoCloseable {
         usesGpuInstancingExtension = true;
         totalInstanceCount += instanceCount;
         instancedNodes.add(new InstancedNodeRecord(nodeName, meshIndex, translationAcc, biomeRgbAcc, extras));
+    }
+
+    int appendPrototypeMesh(
+            String meshName,
+            List<MeshBatch> prototypeBatches,
+            CancellationSignal cancellation) throws IOException {
+        Objects.requireNonNull(meshName, "meshName");
+        Objects.requireNonNull(prototypeBatches, "prototypeBatches");
+        Objects.requireNonNull(cancellation, "cancellation");
+        checkCancelled(cancellation);
+
+        List<Map<String, Object>> primitives = writeMeshBatches(
+                prototypeBatches,
+                "Textured block prototype is missing source TextureAtlas",
+                cancellation);
+        if (primitives.isEmpty()) {
+            return -1;
+        }
+
+        int meshIndex = meshes.size();
+        Map<String, Object> mesh = new LinkedHashMap<>();
+        mesh.put("name", meshName);
+        mesh.put("primitives", primitives);
+        meshes.add(mesh);
+        prototypeMeshCount++;
+        return meshIndex;
+    }
+
+    void appendBlockNodeGroup(String groupName, String blockId, List<BlockNodeChild> children) {
+        Objects.requireNonNull(groupName, "groupName");
+        Objects.requireNonNull(blockId, "blockId");
+        Objects.requireNonNull(children, "children");
+        if (children.isEmpty()) {
+            return;
+        }
+        List<BlockNodeChild> copy = List.copyOf(children);
+        totalInstanceCount += copy.size();
+        blockNodeGroups.add(new BlockGroupRecord(groupName, blockId, copy.size(), copy));
+    }
+
+    void appendBlockTypeNode(
+            String nodeName,
+            String blockId,
+            long blockCount,
+            List<MeshBatch> batches,
+            CancellationSignal cancellation) throws IOException {
+        Objects.requireNonNull(nodeName, "nodeName");
+        Objects.requireNonNull(blockId, "blockId");
+        Objects.requireNonNull(batches, "batches");
+        Objects.requireNonNull(cancellation, "cancellation");
+        checkCancelled(cancellation);
+
+        List<Map<String, Object>> primitives = writeMeshBatches(
+                batches,
+                "Textured block-type mesh is missing source TextureAtlas",
+                cancellation);
+        if (primitives.isEmpty()) {
+            return;
+        }
+
+        int meshIndex = meshes.size();
+        Map<String, Object> mesh = new LinkedHashMap<>();
+        mesh.put("name", nodeName);
+        mesh.put("primitives", primitives);
+        meshes.add(mesh);
+        blockTypeNodes.add(new BlockTypeNodeRecord(nodeName, meshIndex, blockId, blockCount));
+    }
+
+    private List<Map<String, Object>> writeMeshBatches(
+            List<MeshBatch> batches,
+            String missingAtlasMessage,
+            CancellationSignal cancellation) throws IOException {
+        List<Map<String, Object>> primitives = new ArrayList<>();
+        for (MeshBatch batch : batches) {
+            checkCancelled(cancellation);
+            if (batch.vertexCount() == 0 || batch.indexCount() == 0) {
+                continue;
+            }
+            if (!batch.textured()) {
+                primitives.add(writeSolidBatch(batch));
+            } else {
+                if (sourceAtlas == null) {
+                    throw new IOException(missingAtlasMessage);
+                }
+                if (options.textureMode() == ExportTextureMode.BAKED_ATLAS) {
+                    primitives.add(writeBakedAtlasBatch(batch));
+                } else {
+                    writeSeparateTextureBatch(batch, primitives);
+                }
+            }
+        }
+        return primitives;
+    }
+
+    static String allocateUniqueSanitizedName(String rawBlockId, Map<String, Integer> usedNames) {
+        Objects.requireNonNull(rawBlockId, "rawBlockId");
+        Objects.requireNonNull(usedNames, "usedNames");
+        String base = SAFE_SEGMENT_CHARS.matcher(rawBlockId).replaceAll("_");
+        if (base.isEmpty()) {
+            base = "block";
+        }
+        Integer count = usedNames.get(base);
+        if (count == null) {
+            usedNames.put(base, 1);
+            return base;
+        }
+        int next = count + 1;
+        String candidate = base + "_" + next;
+        while (usedNames.containsKey(candidate)) {
+            next++;
+            candidate = base + "_" + next;
+        }
+        usedNames.put(base, next);
+        usedNames.put(candidate, 1);
+        return candidate;
     }
 
     void addWarning(MeshWarning.Code code, long occurrences) {
@@ -393,7 +482,7 @@ final class GltfExportSession implements AutoCloseable {
 
         ExportSceneSummary summary = overrideSummary != null ? overrideSummary : summaryBuilder.build();
         ExportMetadataWriter.OriginOffset originOffset =
-                ExportMetadataWriter.computeOriginOffset(summary, options.originMode());
+                ExportMetadataWriter.computeOriginOffset(summary, options.originMode(), options.granularity());
 
         Map<String, Object> root = buildGltfJson(
                 summary,
@@ -424,10 +513,16 @@ final class GltfExportSession implements AutoCloseable {
             progress.onProgress(SceneExportProgress.Stage.WRITING_EXPORT, 3, totalSteps, "正在写入导出元数据");
             Path metadataTarget = staging.resolveTarget(safeName + ".export.json");
             Path stagedMetadata = staging.stage(metadataTarget, safeName + "_meta");
-            ExportMetadataWriter.InstancedStats instancedStats =
-                    options.granularity() == ExportGranularity.PER_BLOCK_INSTANCED
-                            ? new ExportMetadataWriter.InstancedStats(instancedNodes.size(), totalInstanceCount)
-                            : null;
+            ExportMetadataWriter.InstancedStats instancedStats = switch (options.granularity()) {
+                case PER_BLOCK_INSTANCED ->
+                        new ExportMetadataWriter.InstancedStats(instancedNodes.size(), totalInstanceCount);
+                case PER_BLOCK_NODES ->
+                        new ExportMetadataWriter.InstancedStats(
+                                prototypeMeshCount,
+                                totalInstanceCount,
+                                blockNodeGroups.size());
+                default -> null;
+            };
             ExportMetadataWriter.write(
                     stagedMetadata,
                     staging.directory(),
@@ -1167,13 +1262,130 @@ final class GltfExportSession implements AutoCloseable {
         root.put("scene", 0);
         Map<String, Object> sceneObj = new LinkedHashMap<>();
         List<Map<String, Object>> nodes;
-        if (!instancedNodes.isEmpty()) {
+        if (!blockNodeGroups.isEmpty()) {
+            int totalNodes = blockNodeGroups.size();
+            for (BlockGroupRecord group : blockNodeGroups) {
+                totalNodes += group.children().size();
+            }
+            nodes = new ArrayList<>(totalNodes);
+            List<Integer> rootNodeIndices = new ArrayList<>(blockNodeGroups.size());
+            long anchorX = summary.anchorWorldX();
+            long anchorZ = summary.anchorWorldZ();
+            long snapMinY = Double.isFinite(summary.bounds().minY())
+                    ? (long) Math.floor(summary.bounds().minY())
+                    : 0L;
+            double[] groupBaseTrans;
+            long childShiftX;
+            long childShiftZ;
+            switch (options.originMode()) {
+                case CENTERED -> {
+                    long snapCenterX = Double.isFinite(summary.bounds().centerX())
+                            ? Math.round(summary.bounds().centerX())
+                            : 0L;
+                    long snapCenterZ = Double.isFinite(summary.bounds().centerZ())
+                            ? Math.round(summary.bounds().centerZ())
+                            : 0L;
+                    groupBaseTrans = new double[]{0.0, 0.0, 0.0};
+                    childShiftX = -snapCenterX;
+                    childShiftZ = -snapCenterZ;
+                }
+                case ANCHOR -> {
+                    groupBaseTrans = new double[]{0.0, normalizeZeroDouble((double) snapMinY), 0.0};
+                    childShiftX = 0L;
+                    childShiftZ = 0L;
+                }
+                case WORLD -> {
+                    groupBaseTrans = new double[]{
+                            normalizeZeroDouble((double) anchorX),
+                            normalizeZeroDouble((double) snapMinY),
+                            normalizeZeroDouble((double) anchorZ)
+                    };
+                    childShiftX = 0L;
+                    childShiftZ = 0L;
+                }
+                default -> throw new IllegalStateException("Unexpected originMode: " + options.originMode());
+            }
+            boolean hasBaseTrans = isNonZeroTranslation(groupBaseTrans);
+            List<Double> baseTransList = hasBaseTrans
+                    ? List.of(groupBaseTrans[0], groupBaseTrans[1], groupBaseTrans[2])
+                    : null;
+
+            for (BlockGroupRecord group : blockNodeGroups) {
+                int groupNodeIdx = nodes.size();
+                rootNodeIndices.add(groupNodeIdx);
+
+                List<Integer> childIndices = new ArrayList<>(group.children().size());
+                Map<String, Object> groupNode = new LinkedHashMap<>();
+                groupNode.put("name", group.name());
+                if (hasBaseTrans) {
+                    groupNode.put("translation", baseTransList);
+                }
+                groupNode.put("children", childIndices);
+                Map<String, Object> groupExtras = new LinkedHashMap<>();
+                groupExtras.put("blockId", group.blockId());
+                groupExtras.put("blockCount", group.blockCount());
+                groupNode.put("extras", groupExtras);
+                nodes.add(groupNode);
+
+                for (BlockNodeChild child : group.children()) {
+                    int childIdx = nodes.size();
+                    childIndices.add(childIdx);
+
+                    Map<String, Object> childNode = new LinkedHashMap<>();
+                    childNode.put("name", child.name());
+                    childNode.put("mesh", child.meshIndex());
+                    double lx = normalizeZeroDouble((double) ((child.worldX() - anchorX) + childShiftX));
+                    double ly = normalizeZeroDouble((double) (child.y() - snapMinY));
+                    double lz = normalizeZeroDouble((double) ((child.worldZ() - anchorZ) + childShiftZ));
+                    if (lx != 0.0 || ly != 0.0 || lz != 0.0) {
+                        childNode.put("translation", List.of(lx, ly, lz));
+                    }
+                    Map<String, Object> childExtras = new LinkedHashMap<>();
+                    childExtras.put("blockId", child.blockId());
+                    if (child.cleanProperties() != null && !child.cleanProperties().isEmpty()) {
+                        childExtras.put("properties", child.cleanProperties());
+                    }
+                    childExtras.put("worldPosition", List.of(child.worldX(), child.y(), child.worldZ()));
+                    if (child.biomeTintHex() != null) {
+                        childExtras.put("biomeTintHex", child.biomeTintHex());
+                    }
+                    childNode.put("extras", childExtras);
+                    nodes.add(childNode);
+                }
+            }
+            sceneObj.put("nodes", rootNodeIndices);
+        } else if (!blockTypeNodes.isEmpty()) {
+            nodes = new ArrayList<>(blockTypeNodes.size());
+            List<Integer> rootNodeIndices = new ArrayList<>(blockTypeNodes.size());
+            double[] baseTrans = computeAnchorBaseTranslation(summary, options.originMode());
+            boolean hasBaseTrans = isNonZeroTranslation(baseTrans);
+            List<Double> baseTransList = hasBaseTrans
+                    ? List.of(baseTrans[0], baseTrans[1], baseTrans[2])
+                    : null;
+            for (int i = 0; i < blockTypeNodes.size(); i++) {
+                BlockTypeNodeRecord rec = blockTypeNodes.get(i);
+                rootNodeIndices.add(i);
+                Map<String, Object> node = new LinkedHashMap<>();
+                node.put("name", rec.name());
+                node.put("mesh", rec.meshIndex());
+                if (hasBaseTrans) {
+                    node.put("translation", baseTransList);
+                }
+                Map<String, Object> extras = new LinkedHashMap<>();
+                extras.put("blockId", rec.blockId());
+                extras.put("blockCount", rec.blockCount());
+                node.put("extras", extras);
+                nodes.add(node);
+            }
+            sceneObj.put("nodes", rootNodeIndices);
+        } else if (!instancedNodes.isEmpty()) {
             nodes = new ArrayList<>(instancedNodes.size());
             List<Integer> rootNodeIndices = new ArrayList<>(instancedNodes.size());
-            double tx = normalizeZeroDouble(summary.anchorWorldX() + originOffset.x());
-            double ty = normalizeZeroDouble(originOffset.y());
-            double tz = normalizeZeroDouble(summary.anchorWorldZ() + originOffset.z());
-            boolean hasTranslation = tx != 0.0 || ty != 0.0 || tz != 0.0;
+            double[] baseTrans = computeAnchorBaseTranslation(summary, options.originMode());
+            boolean hasTranslation = isNonZeroTranslation(baseTrans);
+            List<Double> transList = hasTranslation
+                    ? List.of(baseTrans[0], baseTrans[1], baseTrans[2])
+                    : null;
             for (int i = 0; i < instancedNodes.size(); i++) {
                 InstancedNodeRecord rec = instancedNodes.get(i);
                 rootNodeIndices.add(i);
@@ -1181,7 +1393,7 @@ final class GltfExportSession implements AutoCloseable {
                 node.put("name", rec.name());
                 node.put("mesh", rec.meshIndex());
                 if (hasTranslation) {
-                    node.put("translation", List.of(tx, ty, tz));
+                    node.put("translation", transList);
                 }
                 Map<String, Object> instancingAttrs = new LinkedHashMap<>();
                 instancingAttrs.put("TRANSLATION", rec.translationAccessorIndex());
@@ -1205,11 +1417,9 @@ final class GltfExportSession implements AutoCloseable {
                 node.put("name", rec.name());
                 node.put("mesh", rec.meshIndex());
 
-                double tx = normalizeZeroDouble(rec.worldOriginX() + originOffset.x());
-                double ty = normalizeZeroDouble(originOffset.y());
-                double tz = normalizeZeroDouble(rec.worldOriginZ() + originOffset.z());
-                if (tx != 0.0 || ty != 0.0 || tz != 0.0) {
-                    node.put("translation", List.of(tx, ty, tz));
+                double[] trans = computeChunkTranslation(rec, summary, options.originMode());
+                if (isNonZeroTranslation(trans)) {
+                    node.put("translation", List.of(trans[0], trans[1], trans[2]));
                 }
                 nodes.add(node);
             }
@@ -1438,6 +1648,57 @@ final class GltfExportSession implements AutoCloseable {
         }
     }
 
+    private static double[] computeAnchorBaseTranslation(
+            ExportSceneSummary summary,
+            ExportOriginMode originMode) {
+        return switch (originMode) {
+            case ANCHOR -> new double[]{0.0, 0.0, 0.0};
+            case CENTERED -> {
+                MeshBounds bounds = summary.bounds();
+                yield new double[]{
+                        normalizeZeroDouble(-bounds.centerX()),
+                        normalizeZeroDouble(-bounds.minY()),
+                        normalizeZeroDouble(-bounds.centerZ())
+                };
+            }
+            case WORLD -> new double[]{
+                    normalizeZeroDouble((double) summary.anchorWorldX()),
+                    0.0,
+                    normalizeZeroDouble((double) summary.anchorWorldZ())
+            };
+        };
+    }
+
+    private static double[] computeChunkTranslation(
+            ChunkNodeRecord rec,
+            ExportSceneSummary summary,
+            ExportOriginMode originMode) {
+        return switch (originMode) {
+            case ANCHOR -> new double[]{
+                    normalizeZeroDouble((double) (rec.worldOriginX() - summary.anchorWorldX())),
+                    0.0,
+                    normalizeZeroDouble((double) (rec.worldOriginZ() - summary.anchorWorldZ()))
+            };
+            case CENTERED -> {
+                MeshBounds bounds = summary.bounds();
+                yield new double[]{
+                        normalizeZeroDouble((double) (rec.worldOriginX() - summary.anchorWorldX()) - bounds.centerX()),
+                        normalizeZeroDouble(-bounds.minY()),
+                        normalizeZeroDouble((double) (rec.worldOriginZ() - summary.anchorWorldZ()) - bounds.centerZ())
+                };
+            }
+            case WORLD -> new double[]{
+                    normalizeZeroDouble((double) rec.worldOriginX()),
+                    0.0,
+                    normalizeZeroDouble((double) rec.worldOriginZ())
+            };
+        };
+    }
+
+    private static boolean isNonZeroTranslation(double[] translation) {
+        return translation[0] != 0.0 || translation[1] != 0.0 || translation[2] != 0.0;
+    }
+
     private static double normalizeZeroDouble(double value) {
         return value == 0.0 ? 0.0 : value;
     }
@@ -1491,6 +1752,31 @@ final class GltfExportSession implements AutoCloseable {
         if (cancellation.isCancelled() || Thread.currentThread().isInterrupted()) {
             throw new CancellationException("glTF export cancelled");
         }
+    }
+
+    record BlockNodeChild(
+            String name,
+            int meshIndex,
+            long worldX,
+            int y,
+            long worldZ,
+            String blockId,
+            Map<String, String> cleanProperties,
+            String biomeTintHex) {
+    }
+
+    private record BlockGroupRecord(
+            String name,
+            String blockId,
+            long blockCount,
+            List<BlockNodeChild> children) {
+    }
+
+    private record BlockTypeNodeRecord(
+            String name,
+            int meshIndex,
+            String blockId,
+            long blockCount) {
     }
 
     private record ChunkNodeRecord(String name, long worldOriginX, long worldOriginZ, int meshIndex) {

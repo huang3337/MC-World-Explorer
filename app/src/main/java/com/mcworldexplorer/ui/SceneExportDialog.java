@@ -75,11 +75,14 @@ final class SceneExportDialog {
     private final VBox formBox = new VBox(10);
     private final ComboBox<SceneExportFormat> formatBox = new ComboBox<>();
     private final ComboBox<ExportGranularity> granularityBox = new ComboBox<>();
-    private final Label objConstraintHint = new Label();
+    private final Label granularityHint = new Label();
     private final ComboBox<ExportOriginMode> originBox = new ComboBox<>();
     private final ComboBox<ExportTextureMode> textureBox = new ComboBox<>();
-    private final CheckBox capBoundariesCheck = new CheckBox("选区边界封口（封闭四周切面）");
+    private final CheckBox capBoundariesCheck = new CheckBox("选区边界封口（封闭四周与 Y 轴上下切面）");
     private final CheckBox solidLeavesCheck = new CheckBox("树叶实心化（不透明暗底并剔除内部面）");
+    private final CheckBox limitYRangeCheck = new CheckBox("限制导出高度范围（Y 轴）");
+    private final TextField minYField = new TextField("-64");
+    private final TextField maxYField = new TextField("320");
     private final CheckBox metadataSidecarCheck = new CheckBox("生成 .export.json 元数据清单");
     private final CheckBox excludeWaterCheck = new CheckBox("剔除水体");
     private final CheckBox excludeBedrockCheck = new CheckBox("剔除基岩");
@@ -286,6 +289,8 @@ final class SceneExportDialog {
 
         granularityBox.setItems(FXCollections.observableArrayList(
                 ExportGranularity.MERGED_SURFACE,
+                ExportGranularity.PER_BLOCK_TYPE,
+                ExportGranularity.PER_BLOCK_NODES,
                 ExportGranularity.PER_BLOCK_INSTANCED));
         granularityBox.setValue(ExportGranularity.MERGED_SURFACE);
         granularityBox.setMaxWidth(Double.MAX_VALUE);
@@ -294,8 +299,10 @@ final class SceneExportDialog {
             public String toString(ExportGranularity value) {
                 if (value == null) return "";
                 return switch (value) {
-                    case MERGED_SURFACE -> "合并表面";
-                    case PER_BLOCK_INSTANCED -> "全量逐方块实例化";
+                    case MERGED_SURFACE -> "合并表面（按区块分节点）";
+                    case PER_BLOCK_TYPE -> "按方块类型拆分（同类合批）";
+                    case PER_BLOCK_NODES -> "逐方块独立节点（全量实心 · Blender 拆件）";
+                    case PER_BLOCK_INSTANCED -> "逐方块 GPU 实例化（引擎扩展）";
                 };
             }
 
@@ -305,10 +312,12 @@ final class SceneExportDialog {
             }
         });
 
-        objConstraintHint.getStyleClass().add("muted-text");
-        objConstraintHint.setWrapText(true);
-        objConstraintHint.setVisible(false);
-        objConstraintHint.managedProperty().bind(objConstraintHint.visibleProperty());
+        granularityHint.getStyleClass().add("muted-text");
+        granularityHint.setWrapText(true);
+        granularityHint.setMinWidth(0);
+        granularityHint.setMaxWidth(Double.MAX_VALUE);
+        granularityHint.setMinHeight(Region.USE_PREF_SIZE);
+        granularityHint.managedProperty().bind(granularityHint.visibleProperty());
 
         originBox.setItems(FXCollections.observableArrayList(
                 ExportOriginMode.CENTERED,
@@ -369,10 +378,19 @@ final class SceneExportDialog {
         grid.addRow(2, new Label("坐标原点"), originBox);
         grid.addRow(3, new Label("贴图模式"), textureBox);
 
+        minYField.setPromptText("留空不限");
+        maxYField.setPromptText("留空不限");
+        HBox.setHgrow(minYField, Priority.ALWAYS);
+        HBox.setHgrow(maxYField, Priority.ALWAYS);
+        HBox yRangeRow = new HBox(8, new Label("最低 Y"), minYField, new Label("最高 Y"), maxYField);
+        yRangeRow.setAlignment(Pos.CENTER_LEFT);
+
         VBox geometryBox = new VBox(6,
                 new Label("几何与元数据"),
                 capBoundariesCheck,
                 solidLeavesCheck,
+                limitYRangeCheck,
+                yRangeRow,
                 metadataSidecarCheck);
         geometryBox.getChildren().getFirst().getStyleClass().add("section-caption");
 
@@ -411,7 +429,7 @@ final class SceneExportDialog {
 
         formBox.getChildren().setAll(
                 grid,
-                objConstraintHint,
+                granularityHint,
                 new Separator(),
                 geometryBox,
                 new Separator(),
@@ -423,11 +441,20 @@ final class SceneExportDialog {
             syncFormatConstraints();
             validate();
         });
-        granularityBox.valueProperty().addListener((obs, before, after) -> validate());
+        granularityBox.valueProperty().addListener((obs, before, after) -> {
+            syncFormatConstraints();
+            validate();
+        });
         originBox.valueProperty().addListener((obs, before, after) -> validate());
         textureBox.valueProperty().addListener((obs, before, after) -> validate());
         capBoundariesCheck.selectedProperty().addListener((obs, before, after) -> validate());
         solidLeavesCheck.selectedProperty().addListener((obs, before, after) -> validate());
+        limitYRangeCheck.selectedProperty().addListener((obs, before, after) -> {
+            syncYRangeControls();
+            validate();
+        });
+        minYField.textProperty().addListener((obs, before, after) -> validate());
+        maxYField.textProperty().addListener((obs, before, after) -> validate());
         metadataSidecarCheck.selectedProperty().addListener((obs, before, after) -> validate());
         excludeWaterCheck.selectedProperty().addListener((obs, before, after) -> validate());
         excludeBedrockCheck.selectedProperty().addListener((obs, before, after) -> validate());
@@ -437,6 +464,7 @@ final class SceneExportDialog {
         baseNameField.textProperty().addListener((obs, before, after) -> validate());
 
         syncFormatConstraints();
+        syncYRangeControls();
     }
 
     private void syncFormatConstraints() {
@@ -453,12 +481,19 @@ final class SceneExportDialog {
             }
             granularityBox.setDisable(isObj);
             textureBox.setDisable(isObj);
-            objConstraintHint.setText("OBJ 仅支持合并表面与单张图集");
-            objConstraintHint.setVisible(isObj);
+            String hint = describeGranularityHint(format, granularityBox.getValue());
+            granularityHint.setText(hint);
+            granularityHint.setVisible(!hint.isEmpty());
             extensionLabel.setText("." + (format == null ? SceneExportFormat.GLB : format).primaryExtension());
         } finally {
             updatingControls = false;
         }
+    }
+
+    private void syncYRangeControls() {
+        boolean enabled = limitYRangeCheck.isSelected();
+        minYField.setDisable(!enabled);
+        maxYField.setDisable(!enabled);
     }
 
     private void browseOutputDirectory() {
@@ -495,7 +530,10 @@ final class SceneExportDialog {
                     excludeWaterCheck.isSelected(),
                     excludeBedrockCheck.isSelected(),
                     excludeInvisibleCheck.isSelected(),
-                    customExcludedArea.getText());
+                    customExcludedArea.getText(),
+                    limitYRangeCheck.isSelected(),
+                    minYField.getText(),
+                    maxYField.getText());
             String resourceSummary = resourcePath == null
                     ? "简化颜色模式"
                     : "资源包模式 (" + resourcePath.getFileName() + ")";
@@ -631,6 +669,7 @@ final class SceneExportDialog {
         activeCancelFlag = null;
         formBox.setDisable(false);
         syncFormatConstraints();
+        syncYRangeControls();
         progressBar.setVisible(false);
         progressBar.setProgress(0);
         cancelButton.setDisable(false);
@@ -794,6 +833,19 @@ final class SceneExportDialog {
         return List.copyOf(ids);
     }
 
+    static String describeGranularityHint(SceneExportFormat format, ExportGranularity granularity) {
+        if (format == SceneExportFormat.WAVEFRONT_OBJ) {
+            return "OBJ 仅支持合并表面与单张图集";
+        }
+        ExportGranularity resolved = granularity == null ? ExportGranularity.MERGED_SURFACE : granularity;
+        return switch (resolved) {
+            case MERGED_SURFACE -> "按区块合并可见表面并保留邻域剔除，面数最少且内存占用最低。";
+            case PER_BLOCK_TYPE -> "按方块种类分节点合批导出，兼顾低面数与按材质/种类批量编辑。";
+            case PER_BLOCK_NODES -> "包含被遮挡内部方块与完整 6 面几何，便于在 Blender 中直接拆件框选；建议勾选 Y 轴高度范围裁剪避开地下岩层，单次上限 100,000 非空气方块。";
+            case PER_BLOCK_INSTANCED -> "使用 EXT_mesh_gpu_instancing 实例化扩展导出全量方块，面向引擎批量渲染，单次上限 250,000 非空气方块。";
+        };
+    }
+
     static SceneExportOptions buildValidatedOptions(
             SceneExportFormat format,
             ExportGranularity granularity,
@@ -806,6 +858,38 @@ final class SceneExportDialog {
             boolean excludeBedrock,
             boolean excludeInvisible,
             String customExcludedText) {
+        return buildValidatedOptions(
+                format,
+                granularity,
+                originMode,
+                textureMode,
+                capSelectionBoundaries,
+                solidLeaves,
+                writeMetadataSidecar,
+                excludeWater,
+                excludeBedrock,
+                excludeInvisible,
+                customExcludedText,
+                false,
+                null,
+                null);
+    }
+
+    static SceneExportOptions buildValidatedOptions(
+            SceneExportFormat format,
+            ExportGranularity granularity,
+            ExportOriginMode originMode,
+            ExportTextureMode textureMode,
+            boolean capSelectionBoundaries,
+            boolean solidLeaves,
+            boolean writeMetadataSidecar,
+            boolean excludeWater,
+            boolean excludeBedrock,
+            boolean excludeInvisible,
+            String customExcludedText,
+            boolean limitYRange,
+            String minYText,
+            String maxYText) {
         Objects.requireNonNull(format, "format");
         ExportGranularity resolvedGranularity = effectiveGranularity(format, granularity);
         ExportTextureMode resolvedTextureMode = effectiveTextureMode(format, textureMode);
@@ -823,15 +907,49 @@ final class SceneExportDialog {
         }
         excluded.addAll(parseCustomExcludedBlockIds(customExcludedText));
 
-        SceneExportOptions options = SceneExportOptions.builder()
+        SceneExportOptions.Builder builder = SceneExportOptions.builder()
                 .originMode(resolvedOrigin)
                 .granularity(resolvedGranularity)
                 .textureMode(resolvedTextureMode)
                 .capSelectionBoundaries(capSelectionBoundaries)
                 .solidLeaves(solidLeaves)
                 .excludedBlockIds(excluded)
-                .writeMetadataSidecar(writeMetadataSidecar)
-                .build();
+                .writeMetadataSidecar(writeMetadataSidecar);
+
+        if (limitYRange) {
+            String minTrimmed = minYText == null ? "" : minYText.trim();
+            String maxTrimmed = maxYText == null ? "" : maxYText.trim();
+            if (minTrimmed.isEmpty() && maxTrimmed.isEmpty()) {
+                throw new IllegalArgumentException("启用 Y 轴高度裁剪时，至少填写最低 Y 或最高 Y");
+            }
+            Integer minY = null;
+            Integer maxY = null;
+            if (!minTrimmed.isEmpty()) {
+                try {
+                    minY = Integer.parseInt(minTrimmed);
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("最低 Y 必须为有效整数");
+                }
+            }
+            if (!maxTrimmed.isEmpty()) {
+                try {
+                    maxY = Integer.parseInt(maxTrimmed);
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("最高 Y 必须为有效整数");
+                }
+            }
+            if (minY != null && maxY != null && minY > maxY) {
+                throw new IllegalArgumentException("最低 Y 不能大于最高 Y");
+            }
+            if (minY != null) {
+                builder.minY(minY);
+            }
+            if (maxY != null) {
+                builder.maxY(maxY);
+            }
+        }
+
+        SceneExportOptions options = builder.build();
         SceneExporter.forFormat(format).validateOptions(options);
         return options;
     }
@@ -851,6 +969,44 @@ final class SceneExportDialog {
             boolean excludeBedrock,
             boolean excludeInvisible,
             String customExcludedText) throws IOException {
+        return validateAndBuildPlan(
+                worldFolder,
+                outputDirText,
+                baseNameText,
+                format,
+                granularity,
+                originMode,
+                textureMode,
+                capSelectionBoundaries,
+                solidLeaves,
+                writeMetadataSidecar,
+                excludeWater,
+                excludeBedrock,
+                excludeInvisible,
+                customExcludedText,
+                false,
+                null,
+                null);
+    }
+
+    static ValidatedExportPlan validateAndBuildPlan(
+            Path worldFolder,
+            String outputDirText,
+            String baseNameText,
+            SceneExportFormat format,
+            ExportGranularity granularity,
+            ExportOriginMode originMode,
+            ExportTextureMode textureMode,
+            boolean capSelectionBoundaries,
+            boolean solidLeaves,
+            boolean writeMetadataSidecar,
+            boolean excludeWater,
+            boolean excludeBedrock,
+            boolean excludeInvisible,
+            String customExcludedText,
+            boolean limitYRange,
+            String minYText,
+            String maxYText) throws IOException {
         Objects.requireNonNull(worldFolder, "worldFolder");
         if (outputDirText == null || outputDirText.isBlank()) {
             throw new IllegalArgumentException("输出目录不能为空");
@@ -871,7 +1027,10 @@ final class SceneExportDialog {
                 excludeWater,
                 excludeBedrock,
                 excludeInvisible,
-                customExcludedText);
+                customExcludedText,
+                limitYRange,
+                minYText,
+                maxYText);
         return new ValidatedExportPlan(outputDir, validBaseName, resolvedFormat, options);
     }
 

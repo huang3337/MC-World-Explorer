@@ -349,6 +349,185 @@ class MeshBuildOptionsTest {
         return inMemorySource(entries);
     }
 
+    @Test
+    void validatesYRangeBoundsAndHelpers() {
+        MeshBuildOptions defaults = MeshBuildOptions.defaults();
+        assertTrue(defaults.minY().isEmpty());
+        assertTrue(defaults.maxY().isEmpty());
+        assertTrue(defaults.includesY(Integer.MIN_VALUE));
+        assertTrue(defaults.includesY(0));
+        assertTrue(defaults.includesY(Integer.MAX_VALUE));
+        assertTrue(defaults.intersectsSection(-64, -49));
+
+        MeshBuildOptions legacyThreeArg = new MeshBuildOptions(true, false, Set.of("minecraft:water"));
+        assertTrue(legacyThreeArg.minY().isEmpty());
+        assertTrue(legacyThreeArg.maxY().isEmpty());
+
+        MeshBuildOptions negativeRange = MeshBuildOptions.builder()
+                .yRange(-64, -1)
+                .build();
+        assertEquals(-64, negativeRange.minY().orElseThrow());
+        assertEquals(-1, negativeRange.maxY().orElseThrow());
+        assertFalse(negativeRange.includesY(-65));
+        assertTrue(negativeRange.includesY(-64));
+        assertTrue(negativeRange.includesY(-1));
+        assertFalse(negativeRange.includesY(0));
+        assertFalse(negativeRange.intersectsSection(-80, -65));
+        assertTrue(negativeRange.intersectsSection(-80, -64));
+        assertTrue(negativeRange.intersectsSection(-16, -1));
+        assertFalse(negativeRange.intersectsSection(0, 15));
+        assertFalse(negativeRange.intersectsSection(-10, -20));
+
+        MeshBuildOptions minOnly = MeshBuildOptions.builder().minY(10).maxY(20).clearMaxY().build();
+        assertEquals(10, minOnly.minY().orElseThrow());
+        assertTrue(minOnly.maxY().isEmpty());
+        assertFalse(minOnly.includesY(9));
+        assertTrue(minOnly.includesY(10));
+        assertTrue(minOnly.includesY(1000));
+        assertFalse(minOnly.intersectsSection(-16, -1));
+        assertTrue(minOnly.intersectsSection(0, 15));
+
+        MeshBuildOptions maxOnly = MeshBuildOptions.builder().minY(10).maxY(20).clearMinY().build();
+        assertTrue(maxOnly.minY().isEmpty());
+        assertEquals(20, maxOnly.maxY().orElseThrow());
+        assertTrue(maxOnly.includesY(-100));
+        assertTrue(maxOnly.includesY(20));
+        assertFalse(maxOnly.includesY(21));
+        assertTrue(maxOnly.intersectsSection(16, 31));
+        assertFalse(maxOnly.intersectsSection(32, 47));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new MeshBuildOptions(false, false, Set.of(), 10, 9));
+        assertThrows(IllegalArgumentException.class,
+                () -> MeshBuildOptions.builder().yRange(10, 9));
+        assertThrows(IllegalArgumentException.class,
+                () -> MeshBuildOptions.builder().minY(10).maxY(9).build());
+
+        MeshBuildOptions sameRange = new MeshBuildOptions(false, false, Set.of(), -64, -1);
+        assertEquals(negativeRange, sameRange);
+        assertEquals(negativeRange.hashCode(), sameRange.hashCode());
+        assertNotEquals(defaults, negativeRange);
+        assertTrue(negativeRange.toString().contains("minY=-64"));
+        assertTrue(negativeRange.toString().contains("maxY=-1"));
+    }
+
+    @Test
+    void yRangeClipsMultiLayerChunkWithUncappedOcclusionAndCappedSealing() throws Exception {
+        ChunkCoordinate target = new ChunkCoordinate(0, 0);
+        ChunkRectangle rect = ChunkRectangle.target(0, 0, 0, 0);
+        Map<Integer, BlockState> sec0Blocks = new LinkedHashMap<>();
+        for (int y = 0; y <= 3; y++) {
+            sec0Blocks.put(index(4, y, 4), state("minecraft:bedrock"));
+        }
+        for (int y = 4; y <= 7; y++) {
+            sec0Blocks.put(index(4, y, 4), state("minecraft:stone"));
+        }
+        for (int y = 8; y <= 11; y++) {
+            sec0Blocks.put(index(4, y, 4), state("minecraft:oak_planks"));
+        }
+        VoxelChunk multiSectionChunk = new VoxelChunk(0, 0, List.of(
+                section(0, sec0Blocks),
+                section(1, Map.of(index(4, 4, 4), state("minecraft:gold_block")))));
+        VoxelAreaLoadResult area = area(rect, Map.of(target, ChunkLoadResult.success(target, multiSectionChunk, 0, 0)));
+
+        MeshBuildOptions uncappedOpts = MeshBuildOptions.builder().yRange(4, 7).build();
+        MeshBuildOptions cappedOpts = MeshBuildOptions.builder().yRange(4, 7).capSelectionBoundaries(true).build();
+
+        // Solid-color mode
+        ChunkMeshSnapshot uncappedSolid = new ChunkMesher(null, uncappedOpts).build(area, target, CancellationSignal.NONE);
+        ChunkMeshSnapshot cappedSolid = new ChunkMesher(null, cappedOpts).build(area, target, CancellationSignal.NONE);
+        assertEquals(4, uncappedSolid.blockCount());
+        assertEquals(4.0, uncappedSolid.bounds().minY(), 1e-6);
+        assertEquals(8.0, uncappedSolid.bounds().maxY(), 1e-6);
+        assertEquals(16, uncappedSolid.faceCount(), "Uncapped Y=4..7 column must be occluded by Y=3 bedrock and Y=8 oak_planks");
+        assertEquals(0, countFacesWithNormalY(uncappedSolid, -1.0f));
+        assertEquals(0, countFacesWithNormalY(uncappedSolid, 1.0f));
+
+        assertEquals(4, cappedSolid.blockCount());
+        assertEquals(4.0, cappedSolid.bounds().minY(), 1e-6);
+        assertEquals(8.0, cappedSolid.bounds().maxY(), 1e-6);
+        assertEquals(18, cappedSolid.faceCount(), "Capped Y=4..7 column must preserve bottom cap at Y=4 and top cap at Y=7");
+        assertEquals(1, countFacesWithNormalY(cappedSolid, -1.0f));
+        assertEquals(1, countFacesWithNormalY(cappedSolid, 1.0f));
+
+        // Textured mode: adjacent Y=3 and Y=8 blocks must be prepared for neighbor occlusion while distant section 1 is skipped.
+        BlockResourceSource source = multiLayerSource();
+        BlockTextureSet uncappedTex = BlockTextureSet.load(
+                source, area, CancellationSignal.NONE, ModelRuleRegistry.defaults(),
+                BlockTextureSet.PreparationProgress.NONE, uncappedOpts);
+        assertNotNull(uncappedTex.surfaces(state("minecraft:stone")));
+        assertNotNull(uncappedTex.surfaces(state("minecraft:bedrock")));
+        assertNotNull(uncappedTex.surfaces(state("minecraft:oak_planks")));
+        assertNull(uncappedTex.surfaces(state("minecraft:gold_block")));
+
+        ChunkMeshSnapshot uncappedTextured = new ChunkMesher(uncappedTex, uncappedOpts).build(area, target, CancellationSignal.NONE);
+        ChunkMeshSnapshot cappedTextured = new ChunkMesher(uncappedTex, cappedOpts).build(area, target, CancellationSignal.NONE);
+        assertEquals(16, uncappedTextured.faceCount());
+        assertEquals(0, countFacesWithNormalY(uncappedTextured, -1.0f));
+        assertEquals(0, countFacesWithNormalY(uncappedTextured, 1.0f));
+        assertEquals(18, cappedTextured.faceCount());
+        assertEquals(1, countFacesWithNormalY(cappedTextured, -1.0f));
+        assertEquals(1, countFacesWithNormalY(cappedTextured, 1.0f));
+    }
+
+    @Test
+    void yRangeFluidClippingPreservesSurfaceHeightAndBoundaryCaps() throws Exception {
+        ChunkCoordinate target = new ChunkCoordinate(0, 0);
+        ChunkRectangle rect = ChunkRectangle.target(0, 0, 0, 0);
+        Map<Integer, BlockState> sec3Blocks = new LinkedHashMap<>();
+        // Section Y=3 covers world Y=48..63; localY 11=Y59 stone, localY 12..15=Y60..63 water
+        sec3Blocks.put(index(4, 11, 4), state("minecraft:stone"));
+        for (int ly = 12; ly <= 15; ly++) {
+            sec3Blocks.put(index(4, ly, 4), new BlockState("minecraft:water", Map.of("level", "0")));
+        }
+        VoxelChunk fluidChunk = new VoxelChunk(0, 0, List.of(section(3, sec3Blocks)));
+        VoxelAreaLoadResult area = area(rect, Map.of(target, ChunkLoadResult.success(target, fluidChunk, 0, 0)));
+        BlockResourceSource source = fluidAndStoneSource();
+
+        // Case 1: Clip [60, 63] where Y=59 is stone and Y=64 is air -> water surface height matches unclipped world geometry.
+        BlockTextureSet unclippedTex = BlockTextureSet.load(
+                source, area, CancellationSignal.NONE, ModelRuleRegistry.defaults(),
+                BlockTextureSet.PreparationProgress.NONE, MeshBuildOptions.defaults());
+        ChunkMeshSnapshot unclippedMesh = new ChunkMesher(unclippedTex, MeshBuildOptions.defaults())
+                .build(area, target, CancellationSignal.NONE);
+        double expectedWaterSurfaceY = unclippedMesh.bounds().maxY();
+        assertTrue(expectedWaterSurfaceY > 63.5 && expectedWaterSurfaceY < 63.9);
+
+        MeshBuildOptions fullWaterUncapped = MeshBuildOptions.builder().yRange(60, 63).build();
+        MeshBuildOptions fullWaterCapped = MeshBuildOptions.builder().yRange(60, 63).capSelectionBoundaries(true).build();
+        BlockTextureSet tex60to63 = BlockTextureSet.load(
+                source, area, CancellationSignal.NONE, ModelRuleRegistry.defaults(),
+                BlockTextureSet.PreparationProgress.NONE, fullWaterUncapped);
+
+        ChunkMeshSnapshot mesh60to63Uncapped = new ChunkMesher(tex60to63, fullWaterUncapped).build(area, target, CancellationSignal.NONE);
+        ChunkMeshSnapshot mesh60to63Capped = new ChunkMesher(tex60to63, fullWaterCapped).build(area, target, CancellationSignal.NONE);
+        assertEquals(4, mesh60to63Uncapped.blockCount());
+        assertEquals(expectedWaterSurfaceY, mesh60to63Uncapped.bounds().maxY(), 1e-6);
+        assertEquals(0, countFacesWithNormalY(mesh60to63Uncapped, -1.0f));
+        assertEquals(1, countFacesWithNormalY(mesh60to63Uncapped, 1.0f));
+        assertEquals(1, countFacesWithNormalY(mesh60to63Capped, -1.0f));
+        assertEquals(1, countFacesWithNormalY(mesh60to63Capped, 1.0f));
+        assertEquals(mesh60to63Uncapped.faceCount() + 1, mesh60to63Capped.faceCount());
+
+        // Case 2: Clip [60, 62] where real-world Y=63 is also water -> Y=62 keeps full height (63.0) and caps top only when enabled.
+        MeshBuildOptions midWaterUncapped = MeshBuildOptions.builder().yRange(60, 62).build();
+        MeshBuildOptions midWaterCapped = MeshBuildOptions.builder().yRange(60, 62).capSelectionBoundaries(true).build();
+        BlockTextureSet tex60to62 = BlockTextureSet.load(
+                source, area, CancellationSignal.NONE, ModelRuleRegistry.defaults(),
+                BlockTextureSet.PreparationProgress.NONE, midWaterUncapped);
+
+        ChunkMeshSnapshot mesh60to62Uncapped = new ChunkMesher(tex60to62, midWaterUncapped).build(area, target, CancellationSignal.NONE);
+        ChunkMeshSnapshot mesh60to62Capped = new ChunkMesher(tex60to62, midWaterCapped).build(area, target, CancellationSignal.NONE);
+        assertEquals(3, mesh60to62Uncapped.blockCount());
+        assertEquals(63.0, mesh60to62Uncapped.bounds().maxY(), 1e-4);
+        assertEquals(0, countFacesWithNormalY(mesh60to62Uncapped, -1.0f));
+        assertEquals(0, countFacesWithNormalY(mesh60to62Uncapped, 1.0f));
+        assertEquals(1, countFacesWithNormalY(mesh60to62Capped, -1.0f));
+        assertEquals(1, countFacesWithNormalY(mesh60to62Capped, 1.0f));
+        assertEquals(63.0, mesh60to62Capped.bounds().maxY(), 1e-4);
+        assertEquals(mesh60to62Uncapped.faceCount() + 2, mesh60to62Capped.faceCount());
+    }
+
     private static BlockResourceSource inMemorySource(Map<String, byte[]> entries) {
         return new BlockResourceSource() {
             @Override
@@ -384,7 +563,70 @@ class MeshBuildOptionsTest {
         return new VoxelAreaLoadResult(world, WorldDimension.overworld(world), rect, results);
     }
 
+    private static int countFacesWithNormalY(ChunkMeshSnapshot snapshot, float expectedNy) {
+        int triangles = 0;
+        for (MeshBatch batch : snapshot.batches()) {
+            float[] normals = batch.normals();
+            int[] indices = batch.indices();
+            for (int i = 0; i < indices.length; i += 3) {
+                float ny = normals[indices[i] * 3 + 1];
+                if (expectedNy > 0 ? ny > 0.9f : ny < -0.9f) {
+                    triangles++;
+                }
+            }
+        }
+        return triangles / 2;
+    }
+
+    private static BlockResourceSource multiLayerSource() throws Exception {
+        BufferedImage stoneImg = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        stoneImg.setRGB(0, 0, 0xFF808080);
+        ByteArrayOutputStream stonePng = new ByteArrayOutputStream();
+        ImageIO.write(stoneImg, "png", stonePng);
+
+        Map<String, byte[]> entries = new HashMap<>();
+        entries.put("assets/minecraft/textures/block/stone.png", stonePng.toByteArray());
+        String cubeAll = "{\"textures\":{\"all\":\"minecraft:block/stone\"},\"elements\":[{\"from\":[0,0,0],\"to\":[16,16,16],\"faces\":{\"down\":{\"texture\":\"#all\",\"cullface\":\"down\"},\"up\":{\"texture\":\"#all\",\"cullface\":\"up\"},\"north\":{\"texture\":\"#all\",\"cullface\":\"north\"},\"south\":{\"texture\":\"#all\",\"cullface\":\"south\"},\"west\":{\"texture\":\"#all\",\"cullface\":\"west\"},\"east\":{\"texture\":\"#all\",\"cullface\":\"east\"}}}]}";
+        for (String name : List.of("stone", "bedrock", "oak_planks", "gold_block")) {
+            entries.put("assets/minecraft/blockstates/" + name + ".json",
+                    ("{\"variants\":{\"\":{\"model\":\"minecraft:block/" + name + "\"}}}").getBytes(StandardCharsets.UTF_8));
+            entries.put("assets/minecraft/models/block/" + name + ".json",
+                    cubeAll.getBytes(StandardCharsets.UTF_8));
+        }
+        return inMemorySource(entries);
+    }
+
+    private static BlockResourceSource fluidAndStoneSource() throws Exception {
+        BufferedImage stoneImg = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        stoneImg.setRGB(0, 0, 0xFF808080);
+        ByteArrayOutputStream stonePng = new ByteArrayOutputStream();
+        ImageIO.write(stoneImg, "png", stonePng);
+
+        BufferedImage waterImg = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        waterImg.setRGB(0, 0, 0xC03F76E4);
+        ByteArrayOutputStream waterPng = new ByteArrayOutputStream();
+        ImageIO.write(waterImg, "png", waterPng);
+
+        Map<String, byte[]> entries = new HashMap<>();
+        entries.put("assets/minecraft/textures/block/stone.png", stonePng.toByteArray());
+        entries.put("assets/minecraft/textures/block/water_still.png", waterPng.toByteArray());
+        entries.put("assets/minecraft/textures/block/water_flow.png", waterPng.toByteArray());
+        String cubeAll = "{\"textures\":{\"all\":\"minecraft:block/stone\"},\"elements\":[{\"from\":[0,0,0],\"to\":[16,16,16],\"faces\":{\"down\":{\"texture\":\"#all\",\"cullface\":\"down\"},\"up\":{\"texture\":\"#all\",\"cullface\":\"up\"},\"north\":{\"texture\":\"#all\",\"cullface\":\"north\"},\"south\":{\"texture\":\"#all\",\"cullface\":\"south\"},\"west\":{\"texture\":\"#all\",\"cullface\":\"west\"},\"east\":{\"texture\":\"#all\",\"cullface\":\"east\"}}}]}";
+        entries.put("assets/minecraft/blockstates/stone.json",
+                "{\"variants\":{\"\":{\"model\":\"minecraft:block/stone\"}}}".getBytes(StandardCharsets.UTF_8));
+        entries.put("assets/minecraft/models/block/stone.json", cubeAll.getBytes(StandardCharsets.UTF_8));
+        entries.put("assets/minecraft/blockstates/water.json",
+                "{\"variants\":{\"\":{\"model\":\"minecraft:block/water\"}}}".getBytes(StandardCharsets.UTF_8));
+        entries.put("assets/minecraft/models/block/water.json",
+                "{\"textures\":{\"particle\":\"minecraft:block/water_still\"}}".getBytes(StandardCharsets.UTF_8));
+        return inMemorySource(entries);
+    }
+
     private static VoxelChunk chunk(int chunkX, int chunkZ, Map<Integer, BlockState> blocks) throws Exception {
+        return new VoxelChunk(chunkX, chunkZ, List.of(section(0, blocks)));
+    }
+
+    private static ChunkSection section(int sectionY, Map<Integer, BlockState> blocks) throws Exception {
         List<BlockState> palette = new ArrayList<>();
         palette.add(BlockState.AIR);
         for (BlockState state : blocks.values()) {
@@ -397,7 +639,7 @@ class MeshBuildOptionsTest {
             int paletteIndex = palette.indexOf(entry.getValue());
             setPadded(data, 4, entry.getKey(), paletteIndex);
         }
-        return new VoxelChunk(chunkX, chunkZ, List.of(new ChunkSection(0, palette, data)));
+        return new ChunkSection(sectionY, palette, data);
     }
 
     private static BlockState state(String name) {

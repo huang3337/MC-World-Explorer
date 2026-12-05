@@ -187,6 +187,10 @@ public final class BlockTextureSet {
                 var bounds=LocalBounds.forNeighbor(area.target(),coordinate);
                 boolean hasEntities=!result.chunk().blockEntities().isEmpty();
                 for (var section : result.chunk().sections()) {
+                    int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
+                    if (!intersectsCollectY(buildOptions, sectionBaseY, Math.addExact(sectionBaseY, 15))) {
+                        continue;
+                    }
                     var uniform=section.uniformState();
                     if(!hasEntities && uniform.isPresent()){
                         check(cancel);
@@ -197,11 +201,14 @@ public final class BlockTextureSet {
                     }
                     for (int y = 0; y < 16; y++) {
                         check(cancel);
+                        int worldY = Math.addExact(sectionBaseY, y);
+                        if (!includesCollectY(buildOptions, worldY)) {
+                            continue;
+                        }
                         for (int z=bounds.minZ(); z<=bounds.maxZ(); z++) for (int x=bounds.minX(); x<=bounds.maxX(); x++) {
                             BlockState rawState = section.blockState(x, y, z);
                             if (buildOptions.isExcluded(rawState)) continue;
                             long wx=(long)coordinate.x()*16+x,wz=(long)coordinate.z()*16+z;
-                            int worldY=section.sectionY()*16+y;
                             var entity=result.chunk().blockEntity(wx,worldY,wz).orElse(null);
                             BlockState state=visualState(rawState,entity);
                             if(entity!=null&&state.properties().containsKey("__mcwe_entity"))entities.put(entity.fingerprint(),entity);
@@ -231,7 +238,7 @@ public final class BlockTextureSet {
             progress.states("正在解析方块模型", resolved.size(), modelCount);
         }
         progress.update("正在匹配模型变体与群系颜色", 0, 0);
-        weighted.prepare(area,cancel,resolver,states,resolved,retainedFaces);
+        weighted.prepare(area,cancel,resolver,states,resolved,retainedFaces,buildOptions);
         for(var entry:resolved.entrySet())if(entry.getValue().reason()==BlockModelResolver.Reason.CONTEXT_REQUIRED){
             contextual.add(entry.getKey().name());dependencies.put(entry.getKey(),entry.getValue().dependencies());
         }
@@ -243,13 +250,17 @@ public final class BlockTextureSet {
                 var loaded=area.result(coordinate);if(loaded.chunk()==null)continue;
                 try {
                     for(var section:loaded.chunk().sections()) {
+                        int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
+                        if (!intersectsCollectY(buildOptions, sectionBaseY, Math.addExact(sectionBaseY, 15))) continue;
                         if(!section.containsAny(contextual))continue;
                         for(int y=0;y<16;y++) {
                             check(cancel);
+                            int wy = Math.addExact(sectionBaseY, y);
+                            if (!includesCollectY(buildOptions, wy)) continue;
                             for(int z=bounds.minZ();z<=bounds.maxZ();z++)for(int x=bounds.minX();x<=bounds.maxX();x++) {
                                 var physical=section.blockState(x,y,z);if(buildOptions.isExcluded(physical)||!contextual.contains(physical.name()))continue;
                                 long wx=(long)coordinate.x()*16+x,wz=(long)coordinate.z()*16+z;
-                                int wy=section.sectionY()*16+y;var entity=loaded.chunk().blockEntity(wx,wy,wz).orElse(null);
+                                var entity=loaded.chunk().blockEntity(wx,wy,wz).orElse(null);
                                 var visual=visualState(physical,entity);var context=new ModelBlockContext(area,new ModelBlockContext.Position(wx,wy,wz),cancel);var selected=weighted.state(visual,wx,wy,wz);var dependency=dependencies.get(selected);if(dependency==null)continue;var key=contextKey(selected,context,dependency);
                                 if(states.contains(key))continue;
                                 states.add(key);if(states.size()>MAX_STATES)break contexts;
@@ -274,10 +285,33 @@ public final class BlockTextureSet {
             if(problem!=null)for(var state:states)if(SavedFluid.of(state)!=SavedFluid.NONE)
                 ((BuiltinBlockModels)archive).note(state,"流体阻挡标签不可用，按相邻静态模型估算："+problem);
         }
-        var tints=BlockTintPreparation.prepare((BuiltinBlockModels)archive,area,cancel,states,resolved,dependencies,weighted,rules);
+        var tints=BlockTintPreparation.prepare((BuiltinBlockModels)archive,area,cancel,states,resolved,dependencies,weighted,rules,buildOptions);
         var prepared=loadPrepared(archive,states,cancel,rules,resolved,area,dependencies,tints,progress,buildOptions);
         prepared.fluidBarriers=flowTag;
         prepared.weighted=weighted;prepared.tintPreparation=tints;return prepared;
+    }
+
+    static boolean intersectsCollectY(MeshBuildOptions options, int sectionMinY, int sectionMaxY) {
+        if (sectionMinY > sectionMaxY) {
+            return false;
+        }
+        if (options.minY().isPresent() && (long) sectionMaxY < (long) options.minY().getAsInt() - 1L) {
+            return false;
+        }
+        if (options.maxY().isPresent() && (long) sectionMinY > (long) options.maxY().getAsInt() + 1L) {
+            return false;
+        }
+        return true;
+    }
+
+    static boolean includesCollectY(MeshBuildOptions options, int worldY) {
+        if (options.minY().isPresent() && (long) worldY < (long) options.minY().getAsInt() - 1L) {
+            return false;
+        }
+        if (options.maxY().isPresent() && (long) worldY > (long) options.maxY().getAsInt() + 1L) {
+            return false;
+        }
+        return true;
     }
     static BlockModelResolver.Result retain(BlockModelResolver.Result result,int[] budget) {
         if(!result.resolved())return result;

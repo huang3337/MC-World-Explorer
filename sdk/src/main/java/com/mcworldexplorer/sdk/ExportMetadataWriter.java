@@ -36,7 +36,10 @@ final class ExportMetadataWriter {
     record OriginOffset(double x, double y, double z) {
     }
 
-    record InstancedStats(int prototypeCount, long instanceCount) {
+    record InstancedStats(int prototypeCount, long instanceCount, Integer groupCount) {
+        InstancedStats(int prototypeCount, long instanceCount) {
+            this(prototypeCount, instanceCount, null);
+        }
     }
 
     private ExportMetadataWriter() {
@@ -47,12 +50,28 @@ final class ExportMetadataWriter {
     }
 
     static OriginOffset computeOriginOffset(ExportSceneSummary summary, ExportOriginMode originMode) {
+        return computeOriginOffset(summary, originMode, null);
+    }
+
+    static OriginOffset computeOriginOffset(
+            ExportSceneSummary summary,
+            ExportOriginMode originMode,
+            ExportGranularity granularity) {
         Objects.requireNonNull(summary, "summary");
         Objects.requireNonNull(originMode, "originMode");
         return switch (originMode) {
             case ANCHOR -> new OriginOffset(-summary.anchorWorldX(), 0.0, -summary.anchorWorldZ());
             case CENTERED -> {
                 MeshBounds bounds = summary.bounds();
+                if (granularity == ExportGranularity.PER_BLOCK_NODES) {
+                    long snapCenterX = Double.isFinite(bounds.centerX()) ? Math.round(bounds.centerX()) : 0L;
+                    long snapMinY = Double.isFinite(bounds.minY()) ? (long) Math.floor(bounds.minY()) : 0L;
+                    long snapCenterZ = Double.isFinite(bounds.centerZ()) ? Math.round(bounds.centerZ()) : 0L;
+                    yield new OriginOffset(
+                            -(double) (summary.anchorWorldX() + snapCenterX),
+                            -(double) snapMinY,
+                            -(double) (summary.anchorWorldZ() + snapCenterZ));
+                }
                 yield new OriginOffset(
                         -(summary.anchorWorldX() + bounds.centerX()),
                         -bounds.minY(),
@@ -167,7 +186,7 @@ final class ExportMetadataWriter {
         }
 
         root.put("selection", buildSelection(summary));
-        root.put("coordinateSystem", buildCoordinateSystem(summary, options.originMode(), originOffset));
+        root.put("coordinateSystem", buildCoordinateSystem(summary, options.originMode(), options.granularity(), originOffset));
         root.put("options", buildOptions(options));
         root.put("statistics", buildStatistics(summary, options, vertexCount, faceCount, materialCount, textured, instancedStats));
         root.put("files", buildFiles(outputDirectory, primaryFile, auxiliaryFiles));
@@ -196,6 +215,7 @@ final class ExportMetadataWriter {
     private static Map<String, Object> buildCoordinateSystem(
             ExportSceneSummary summary,
             ExportOriginMode originMode,
+            ExportGranularity granularity,
             OriginOffset originOffset) {
         Map<String, Object> coord = new LinkedHashMap<>();
         coord.put("handedness", "RIGHT_HANDED");
@@ -210,9 +230,36 @@ final class ExportMetadataWriter {
         coord.put("originOffset", offset);
 
         MeshBounds anchorBounds = summary.bounds();
-        double shiftX = summary.anchorWorldX() + originOffset.x();
-        double shiftY = originOffset.y();
-        double shiftZ = summary.anchorWorldZ() + originOffset.z();
+        double shiftX;
+        double shiftY;
+        double shiftZ;
+        switch (originMode) {
+            case ANCHOR -> {
+                shiftX = 0.0;
+                shiftY = 0.0;
+                shiftZ = 0.0;
+            }
+            case CENTERED -> {
+                if (granularity == ExportGranularity.PER_BLOCK_NODES) {
+                    long snapCenterX = Double.isFinite(anchorBounds.centerX()) ? Math.round(anchorBounds.centerX()) : 0L;
+                    long snapMinY = Double.isFinite(anchorBounds.minY()) ? (long) Math.floor(anchorBounds.minY()) : 0L;
+                    long snapCenterZ = Double.isFinite(anchorBounds.centerZ()) ? Math.round(anchorBounds.centerZ()) : 0L;
+                    shiftX = -(double) snapCenterX;
+                    shiftY = -(double) snapMinY;
+                    shiftZ = -(double) snapCenterZ;
+                } else {
+                    shiftX = -anchorBounds.centerX();
+                    shiftY = -anchorBounds.minY();
+                    shiftZ = -anchorBounds.centerZ();
+                }
+            }
+            case WORLD -> {
+                shiftX = summary.anchorWorldX();
+                shiftY = 0.0;
+                shiftZ = summary.anchorWorldZ();
+            }
+            default -> throw new IllegalStateException("Unexpected originMode: " + originMode);
+        }
         Map<String, Object> bounds = new LinkedHashMap<>();
         bounds.put("min", List.of(
                 anchorBounds.minX() + shiftX,
@@ -234,6 +281,12 @@ final class ExportMetadataWriter {
         map.put("capSelectionBoundaries", options.capSelectionBoundaries());
         map.put("solidLeaves", options.solidLeaves());
         map.put("excludedBlockIds", List.copyOf(options.excludedBlockIds()));
+        if (options.minY().isPresent()) {
+            map.put("minY", options.minY().getAsInt());
+        }
+        if (options.maxY().isPresent()) {
+            map.put("maxY", options.maxY().getAsInt());
+        }
         return map;
     }
 
@@ -252,9 +305,15 @@ final class ExportMetadataWriter {
         stats.put("materialCount", materialCount);
         stats.put("textured", textured);
         stats.put("warningCount", summary.totalWarningCount());
-        if (options.granularity() == ExportGranularity.PER_BLOCK_INSTANCED && instancedStats != null) {
+        if ((options.granularity() == ExportGranularity.PER_BLOCK_INSTANCED
+                || options.granularity() == ExportGranularity.PER_BLOCK_NODES)
+                && instancedStats != null) {
             stats.put("prototypeCount", instancedStats.prototypeCount());
             stats.put("instanceCount", instancedStats.instanceCount());
+            if (options.granularity() == ExportGranularity.PER_BLOCK_NODES
+                    && instancedStats.groupCount() != null) {
+                stats.put("groupCount", instancedStats.groupCount());
+            }
         }
         return stats;
     }

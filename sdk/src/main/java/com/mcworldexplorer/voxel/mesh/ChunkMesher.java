@@ -89,6 +89,9 @@ public final class ChunkMesher {
 
         for (ChunkSection section : chunk.sections()) {
             int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
+            if (!buildOptions.intersectsSection(sectionBaseY, Math.addExact(sectionBaseY, 15))) {
+                continue;
+            }
             Map<String, BlockRenderClass> classifications = new HashMap<>();
             Map<BlockState, List<BlockTextureSet.Surface>> sectionTextures = new HashMap<>();
             Map<BlockState, String> sectionFallbacks = new HashMap<>();
@@ -98,6 +101,9 @@ public final class ChunkMesher {
                     throw new java.util.concurrent.CancellationException("mesh generation cancelled");
                 }
                 int y = Math.addExact(sectionBaseY, localY);
+                if (!buildOptions.includesY(y)) {
+                    continue;
+                }
                 for (int localZ = 0; localZ < 16; localZ++) {
                     for (int localX = 0; localX < 16; localX++) {
                         BlockState state = section.blockState(localX, localY, localZ);
@@ -162,8 +168,8 @@ public final class ChunkMesher {
                                     int ny = Math.addExact(y, side.deltaY);
                                     long nz = worldZ + side.deltaZ;
                                     boolean outsideTarget = buildOptions.capSelectionBoundaries()
-                                            && isOutsideTarget(area.target(), nx, nz);
-                                    var neighbor = neighborhood.query(nx, ny, nz);
+                                            && isOutsideSelection(area.target(), nx, ny, nz);
+                                    var neighbor = outsideTarget ? null : neighborhood.query(nx, ny, nz);
                                     if(surface.fluid()) {
                                         var family=SavedFluid.of(originalState);
                                         if(!outsideTarget && family!=SavedFluid.NONE && family==SavedFluid.of(neighbor.state()))continue;
@@ -210,7 +216,7 @@ public final class ChunkMesher {
                             int ny = Math.addExact(y, face.deltaY);
                             long nz = worldZ + face.deltaZ;
                             boolean outsideTarget = buildOptions.capSelectionBoundaries()
-                                    && isOutsideTarget(area.target(), nx, nz);
+                                    && isOutsideSelection(area.target(), nx, ny, nz);
                             boolean visible;
                             if (outsideTarget) {
                                 visible = true;
@@ -261,6 +267,10 @@ public final class ChunkMesher {
                 vertexCount,
                 indexCount,
                 warnings.values().stream().map(WarningAccumulator::build).toList(), targets.build());
+    }
+
+    private boolean isOutsideSelection(ChunkRectangle target, long worldX, int y, long worldZ) {
+        return isOutsideTarget(target, worldX, worldZ) || !buildOptions.includesY(y);
     }
 
     private static boolean isOutsideTarget(ChunkRectangle target, long worldX, long worldZ) {

@@ -1,8 +1,11 @@
 package com.mcworldexplorer.sdk;
 
+import com.mcworldexplorer.voxel.mesh.MeshBuildOptions;
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -20,17 +23,25 @@ public final class SceneExportOptions {
     private final boolean capSelectionBoundaries;
     private final boolean solidLeaves;
     private final Set<String> excludedBlockIds;
+    private final Integer minY;
+    private final Integer maxY;
     private final boolean writeMetadataSidecar;
 
     private SceneExportOptions(Builder builder) {
         this.originMode = Objects.requireNonNull(builder.originMode, "originMode");
         this.granularity = Objects.requireNonNull(builder.granularity, "granularity");
         this.textureMode = Objects.requireNonNull(builder.textureMode, "textureMode");
+        if (builder.minY != null && builder.maxY != null && builder.minY > builder.maxY) {
+            throw new IllegalArgumentException(
+                    "minY (" + builder.minY + ") must be <= maxY (" + builder.maxY + ")");
+        }
         this.capSelectionBoundaries = builder.capSelectionBoundaries;
         this.solidLeaves = builder.solidLeaves;
         this.excludedBlockIds = builder.excludedBlockIds.isEmpty()
                 ? Set.of()
                 : Collections.unmodifiableSet(new TreeSet<>(builder.excludedBlockIds));
+        this.minY = builder.minY;
+        this.maxY = builder.maxY;
         this.writeMetadataSidecar = builder.writeMetadataSidecar;
     }
 
@@ -72,6 +83,18 @@ public final class SceneExportOptions {
         return excludedBlockIds;
     }
 
+    public OptionalInt minY() {
+        return minY == null ? OptionalInt.empty() : OptionalInt.of(minY);
+    }
+
+    public OptionalInt maxY() {
+        return maxY == null ? OptionalInt.empty() : OptionalInt.of(maxY);
+    }
+
+    public MeshBuildOptions toMeshBuildOptions() {
+        return new MeshBuildOptions(capSelectionBoundaries, solidLeaves, excludedBlockIds, minY, maxY);
+    }
+
     public boolean writeMetadataSidecar() {
         return writeMetadataSidecar;
     }
@@ -85,7 +108,9 @@ public final class SceneExportOptions {
                 && capSelectionBoundaries == that.capSelectionBoundaries
                 && solidLeaves == that.solidLeaves
                 && writeMetadataSidecar == that.writeMetadataSidecar
-                && excludedBlockIds.equals(that.excludedBlockIds);
+                && excludedBlockIds.equals(that.excludedBlockIds)
+                && Objects.equals(minY, that.minY)
+                && Objects.equals(maxY, that.maxY);
     }
 
     @Override
@@ -97,6 +122,8 @@ public final class SceneExportOptions {
                 capSelectionBoundaries,
                 solidLeaves,
                 excludedBlockIds,
+                minY,
+                maxY,
                 writeMetadataSidecar);
     }
 
@@ -109,6 +136,8 @@ public final class SceneExportOptions {
                 + ", capSelectionBoundaries=" + capSelectionBoundaries
                 + ", solidLeaves=" + solidLeaves
                 + ", excludedBlockIds=" + excludedBlockIds
+                + ", minY=" + minY
+                + ", maxY=" + maxY
                 + ", writeMetadataSidecar=" + writeMetadataSidecar
                 + ']';
     }
@@ -130,6 +159,8 @@ public final class SceneExportOptions {
         private boolean capSelectionBoundaries;
         private boolean solidLeaves;
         private final TreeSet<String> excludedBlockIds = new TreeSet<>();
+        private Integer minY;
+        private Integer maxY;
         private boolean writeMetadataSidecar;
 
         private Builder() {
@@ -173,6 +204,35 @@ public final class SceneExportOptions {
             }
             this.excludedBlockIds.clear();
             this.excludedBlockIds.addAll(validated);
+            return this;
+        }
+
+        public Builder minY(int minY) {
+            this.minY = minY;
+            return this;
+        }
+
+        public Builder maxY(int maxY) {
+            this.maxY = maxY;
+            return this;
+        }
+
+        public Builder yRange(int minY, int maxY) {
+            if (minY > maxY) {
+                throw new IllegalArgumentException("minY (" + minY + ") must be <= maxY (" + maxY + ")");
+            }
+            this.minY = minY;
+            this.maxY = maxY;
+            return this;
+        }
+
+        public Builder clearMinY() {
+            this.minY = null;
+            return this;
+        }
+
+        public Builder clearMaxY() {
+            this.maxY = null;
             return this;
         }
 

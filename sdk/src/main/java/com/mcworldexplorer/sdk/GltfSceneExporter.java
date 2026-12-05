@@ -12,7 +12,8 @@ import java.util.Objects;
 /**
  * Pure-Java Khronos glTF 2.0 ({@code .glb} / {@code .gltf}) scene exporter.
  *
- * <p>Supports {@link ExportGranularity#MERGED_SURFACE} and {@link ExportGranularity#PER_BLOCK_INSTANCED}
+ * <p>Supports {@link ExportGranularity#MERGED_SURFACE}, {@link ExportGranularity#PER_BLOCK_TYPE},
+ * {@link ExportGranularity#PER_BLOCK_NODES}, and {@link ExportGranularity#PER_BLOCK_INSTANCED}
  * (via {@link McWorld#exportScene}), all {@link ExportOriginMode} values with double-precision
  * {@code node.translation} offsets, IEC 61966-2-1 sRGB-to-linear {@code COLOR_0} vertex biome tinting,
  * Porter-Duff {@code source-over} dual-layer overlay compositing, PBR/unlit material layers,
@@ -23,6 +24,11 @@ public final class GltfSceneExporter implements SceneExporter {
      * Maximum number of non-air block instances allowed in a single {@link ExportGranularity#PER_BLOCK_INSTANCED} export.
      */
     public static final int MAX_INSTANCED_BLOCKS = 250_000;
+
+    /**
+     * Maximum number of non-air block nodes allowed in a single {@link ExportGranularity#PER_BLOCK_NODES} export.
+     */
+    public static final int MAX_BLOCK_NODES = 100_000;
 
     private static final GltfSceneExporter GLB_INSTANCE = new GltfSceneExporter(SceneExportFormat.GLB);
     private static final GltfSceneExporter GLTF_INSTANCE = new GltfSceneExporter(SceneExportFormat.GLTF);
@@ -72,6 +78,8 @@ public final class GltfSceneExporter implements SceneExporter {
         Objects.requireNonNull(options, "options");
         ExportGranularity granularity = options.granularity();
         if (granularity != ExportGranularity.MERGED_SURFACE
+                && granularity != ExportGranularity.PER_BLOCK_TYPE
+                && granularity != ExportGranularity.PER_BLOCK_NODES
                 && granularity != ExportGranularity.PER_BLOCK_INSTANCED) {
             throw new UnsupportedOperationException(
                     "ExportGranularity." + granularity
@@ -114,9 +122,10 @@ public final class GltfSceneExporter implements SceneExporter {
         Objects.requireNonNull(cancellation, "cancellation");
         Objects.requireNonNull(progress, "progress");
         validateOptions(options);
-        if (options.granularity() == ExportGranularity.PER_BLOCK_INSTANCED) {
+        if (options.granularity() != ExportGranularity.MERGED_SURFACE) {
             throw new UnsupportedOperationException(
-                    "ExportGranularity.PER_BLOCK_INSTANCED requires raw chunk block states; call McWorld.exportScene(...) instead of exporting a prebuilt VoxelSceneSnapshot");
+                    "ExportGranularity." + options.granularity()
+                            + " requires raw chunk block states; call McWorld.exportScene(...) instead of exporting a prebuilt VoxelSceneSnapshot");
         }
         verifyBuildOptions(scene, options);
 
@@ -168,10 +177,7 @@ public final class GltfSceneExporter implements SceneExporter {
     }
 
     private static void verifyBuildOptions(VoxelSceneSnapshot scene, SceneExportOptions options) {
-        MeshBuildOptions requestedMeshOptions = new MeshBuildOptions(
-                options.capSelectionBoundaries(),
-                options.solidLeaves(),
-                options.excludedBlockIds());
+        MeshBuildOptions requestedMeshOptions = options.toMeshBuildOptions();
         if (!scene.buildOptions().equals(requestedMeshOptions)) {
             throw new IllegalArgumentException(
                     "Scene snapshot MeshBuildOptions " + scene.buildOptions()

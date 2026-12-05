@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
@@ -300,20 +301,34 @@ public final class McWorld {
 
         Set<String> mergedExcluded = new TreeSet<>(request.meshBuildOptions().excludedBlockIds());
         mergedExcluded.addAll(options.excludedBlockIds());
+        Integer mergedMinY = mergeMinY(request.meshBuildOptions().minY(), options.minY());
+        Integer mergedMaxY = mergeMaxY(request.meshBuildOptions().maxY(), options.maxY());
+        if (mergedMinY != null && mergedMaxY != null && mergedMinY > mergedMaxY) {
+            throw new IllegalArgumentException(
+                    "Merged Y range is empty: minY (" + mergedMinY + ") > maxY (" + mergedMaxY + ")");
+        }
         MeshBuildOptions effectiveMeshOptions = new MeshBuildOptions(
                 request.meshBuildOptions().capSelectionBoundaries() || options.capSelectionBoundaries(),
                 request.meshBuildOptions().solidLeaves() || options.solidLeaves(),
-                mergedExcluded);
+                mergedExcluded,
+                mergedMinY,
+                mergedMaxY);
 
-        SceneExportOptions effectiveOptions = SceneExportOptions.builder()
+        SceneExportOptions.Builder effectiveOptionsBuilder = SceneExportOptions.builder()
                 .originMode(options.originMode())
                 .granularity(options.granularity())
                 .textureMode(options.textureMode())
                 .capSelectionBoundaries(effectiveMeshOptions.capSelectionBoundaries())
                 .solidLeaves(effectiveMeshOptions.solidLeaves())
                 .excludedBlockIds(effectiveMeshOptions.excludedBlockIds())
-                .writeMetadataSidecar(options.writeMetadataSidecar())
-                .build();
+                .writeMetadataSidecar(options.writeMetadataSidecar());
+        if (mergedMinY != null) {
+            effectiveOptionsBuilder.minY(mergedMinY);
+        }
+        if (mergedMaxY != null) {
+            effectiveOptionsBuilder.maxY(mergedMaxY);
+        }
+        SceneExportOptions effectiveOptions = effectiveOptionsBuilder.build();
         exporter.validateOptions(effectiveOptions);
 
         SceneBuildRequest.Builder requestBuilder = SceneBuildRequest.builder(request.chunks())
@@ -332,8 +347,8 @@ public final class McWorld {
         WorldDimension targetDimension = dimension(effectiveRequest.dimensionId());
         ExportMetadataWriter.WorldContext worldContext = buildWorldContext(effectiveRequest, targetDimension);
         if (exporter instanceof GltfSceneExporter gltfExporter) {
-            if (effectiveOptions.granularity() == ExportGranularity.MERGED_SURFACE) {
-                return exportGltfStreaming(
+            return switch (effectiveOptions.granularity()) {
+                case MERGED_SURFACE -> exportGltfStreaming(
                         effectiveRequest,
                         targetDimension,
                         outputDirectory,
@@ -342,9 +357,7 @@ public final class McWorld {
                         effectiveOptions,
                         progress,
                         worldContext);
-            }
-            if (effectiveOptions.granularity() == ExportGranularity.PER_BLOCK_INSTANCED) {
-                return GltfInstancedExporter.export(
+                case PER_BLOCK_INSTANCED, PER_BLOCK_NODES -> GltfInstancedExporter.export(
                         directory,
                         effectiveRequest,
                         targetDimension,
@@ -354,7 +367,17 @@ public final class McWorld {
                         effectiveOptions,
                         progress,
                         worldContext);
-            }
+                case PER_BLOCK_TYPE -> GltfBlockTypeExporter.export(
+                        directory,
+                        effectiveRequest,
+                        targetDimension,
+                        outputDirectory,
+                        baseName,
+                        gltfExporter,
+                        effectiveOptions,
+                        progress,
+                        worldContext);
+            };
         }
 
         VoxelSceneSnapshot snapshot = buildSceneInternal(effectiveRequest, progress);
@@ -368,17 +391,27 @@ public final class McWorld {
                     progress,
                     worldContext);
         }
-        if (exporter instanceof GltfSceneExporter gltfExporter) {
-            return gltfExporter.exportWithContext(
-                    snapshot,
-                    outputDirectory,
-                    baseName,
-                    effectiveOptions,
-                    effectiveRequest.cancellation(),
-                    progress,
-                    worldContext);
-        }
         return exporter.exportScene(snapshot, outputDirectory, baseName, effectiveOptions, effectiveRequest.cancellation(), progress);
+    }
+
+    private static Integer mergeMinY(OptionalInt requestMinY, OptionalInt optionMinY) {
+        if (requestMinY.isPresent() && optionMinY.isPresent()) {
+            return Math.max(requestMinY.getAsInt(), optionMinY.getAsInt());
+        }
+        if (requestMinY.isPresent()) {
+            return requestMinY.getAsInt();
+        }
+        return optionMinY.isPresent() ? optionMinY.getAsInt() : null;
+    }
+
+    private static Integer mergeMaxY(OptionalInt requestMaxY, OptionalInt optionMaxY) {
+        if (requestMaxY.isPresent() && optionMaxY.isPresent()) {
+            return Math.min(requestMaxY.getAsInt(), optionMaxY.getAsInt());
+        }
+        if (requestMaxY.isPresent()) {
+            return requestMaxY.getAsInt();
+        }
+        return optionMaxY.isPresent() ? optionMaxY.getAsInt() : null;
     }
 
     private ExportMetadataWriter.WorldContext buildWorldContext(
@@ -404,46 +437,12 @@ public final class McWorld {
         MeshBuildOptions meshOptions = request.meshBuildOptions();
         checkCancelled(cancellation);
 
-        try (InstanceResourceSource archive = request.clientJar().isEmpty()
-                ? null
-                : InstanceResourceSource.open(
-                        directory,
-                        request.clientJar().orElseThrow(),
-                        request.minecraftVersion().orElseThrow(),
-                        request.instanceDirectory().orElse(null),
-                        cancellation,
-                        ignored -> {})) {
-            checkCancelled(cancellation);
-            int totalLoadChunks = request.chunks().expanded(1).coordinates().size();
-            progress.onProgress(SceneExportProgress.Stage.LOADING_CHUNKS, 0, totalLoadChunks, "正在读取区块");
-            VoxelAreaLoadResult area = new VoxelAreaLoader().load(
-                    new VoxelAreaRequest(directory, targetDimension.id(), request.chunks()),
-                    cancellation,
-                    (coordinate, status, completed, total) -> progress.onProgress(
-                            SceneExportProgress.Stage.LOADING_CHUNKS,
-                            completed,
-                            total,
-                            "正在读取区块 " + completed + "/" + total));
-            checkCancelled(cancellation);
-
-            BlockTextureSet textures = archive == null
-                    ? null
-                    : BlockTextureSet.load(
-                            archive,
-                            area,
-                            cancellation,
-                            request.modelRules(),
-                            (message, completed, total) -> progress.onProgress(
-                                    SceneExportProgress.Stage.PREPARING_TEXTURES,
-                                    completed,
-                                    total,
-                                    total > 0 ? message + " " + completed + "/" + total : message),
-                            meshOptions);
-            checkCancelled(cancellation);
-
-            long anchorWorldX = Math.multiplyExact((long) request.chunks().minX(), 16L);
-            long anchorWorldZ = Math.multiplyExact((long) request.chunks().minZ(), 16L);
-            TextureAtlas sourceAtlas = textures == null ? null : textures.atlas();
+        try (GltfWorldSource worldSource = GltfWorldSource.open(directory, request, targetDimension, progress)) {
+            VoxelAreaLoadResult area = worldSource.area();
+            BlockTextureSet textures = worldSource.textures();
+            long anchorWorldX = worldSource.anchorWorldX();
+            long anchorWorldZ = worldSource.anchorWorldZ();
+            TextureAtlas sourceAtlas = worldSource.sourceAtlas();
 
             List<ChunkCoordinate> coordinates = request.chunks().coordinates();
             int totalBuildChunks = coordinates.size();
@@ -482,16 +481,7 @@ public final class McWorld {
                     throw new IOException("No renderable 3D voxel geometry found in selected chunk area");
                 }
 
-                if (archive != null) {
-                    archive.validateAll();
-                    session.addWarning(MeshWarning.Code.RESOURCE_CONTEXT, 1L);
-                    for (int i = 0; i < archive.originSamples().size(); i++) {
-                        session.addWarning(MeshWarning.Code.RESOURCE_ORIGIN, 1L);
-                    }
-                    for (int i = 0; i < archive.warnings().size(); i++) {
-                        session.addWarning(MeshWarning.Code.RESOURCE_WARNING, 1L);
-                    }
-                }
+                worldSource.recordArchiveWarnings(code -> session.addWarning(code, 1L));
 
                 return session.finish(worldContext, cancellation, progress);
             }

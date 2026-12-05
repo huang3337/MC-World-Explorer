@@ -12,8 +12,6 @@ import com.mcworldexplorer.voxel.io.ChunkDecodeException;
 import com.mcworldexplorer.voxel.io.ChunkLoadResult;
 import com.mcworldexplorer.voxel.io.ChunkLoadStatus;
 import com.mcworldexplorer.voxel.io.VoxelAreaLoadResult;
-import com.mcworldexplorer.voxel.io.VoxelAreaLoader;
-import com.mcworldexplorer.voxel.io.VoxelAreaRequest;
 import com.mcworldexplorer.voxel.mesh.BlockClassifier;
 import com.mcworldexplorer.voxel.mesh.BlockNeighborhood;
 import com.mcworldexplorer.voxel.mesh.BlockRenderClass;
@@ -24,7 +22,6 @@ import com.mcworldexplorer.voxel.mesh.MeshWarning;
 import com.mcworldexplorer.voxel.mesh.RenderLayer;
 import com.mcworldexplorer.voxel.resource.BlockResourceDiagnostic;
 import com.mcworldexplorer.voxel.resource.BlockTextureSet;
-import com.mcworldexplorer.voxel.resource.InstanceResourceSource;
 import com.mcworldexplorer.voxel.resource.ModelOcclusion;
 import com.mcworldexplorer.voxel.resource.TextureAtlas;
 
@@ -32,6 +29,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,8 +43,8 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * Package-private glTF 2.0 ({@code .glb} / {@code .gltf}) {@link ExportGranularity#PER_BLOCK_INSTANCED}
- * collector and exporter emitting unique single-block prototype meshes with {@code EXT_mesh_gpu_instancing}.
+ * Package-private glTF 2.0 ({@code .glb} / {@code .gltf}) collector and exporter for
+ * {@link ExportGranularity#PER_BLOCK_INSTANCED} and {@link ExportGranularity#PER_BLOCK_NODES}.
  */
 final class GltfInstancedExporter {
     private static final int[] FACE_INDICES = {0, 1, 2, 0, 2, 3};
@@ -65,6 +64,33 @@ final class GltfInstancedExporter {
             SceneExportOptions options,
             SceneExportProgress progress,
             ExportMetadataWriter.WorldContext worldContext) throws IOException {
+        int defaultLimit = options.granularity() == ExportGranularity.PER_BLOCK_NODES
+                ? GltfSceneExporter.MAX_BLOCK_NODES
+                : GltfSceneExporter.MAX_INSTANCED_BLOCKS;
+        return export(
+                worldDirectory,
+                request,
+                targetDimension,
+                outputDirectory,
+                baseName,
+                exporter,
+                options,
+                progress,
+                worldContext,
+                defaultLimit);
+    }
+
+    static SceneExportResult export(
+            Path worldDirectory,
+            SceneBuildRequest request,
+            WorldDimension targetDimension,
+            Path outputDirectory,
+            String baseName,
+            GltfSceneExporter exporter,
+            SceneExportOptions options,
+            SceneExportProgress progress,
+            ExportMetadataWriter.WorldContext worldContext,
+            int maxBlockLimit) throws IOException {
         Objects.requireNonNull(worldDirectory, "worldDirectory");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(targetDimension, "targetDimension");
@@ -73,50 +99,25 @@ final class GltfInstancedExporter {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(progress, "progress");
 
+        ExportGranularity granularity = options.granularity();
+        if (granularity != ExportGranularity.PER_BLOCK_INSTANCED
+                && granularity != ExportGranularity.PER_BLOCK_NODES) {
+            throw new IllegalArgumentException("Unsupported prototype export granularity: " + granularity);
+        }
+        if (maxBlockLimit < 1) {
+            throw new IllegalArgumentException("maxBlockLimit must be positive");
+        }
+
         CancellationSignal cancellation = request.cancellation();
         MeshBuildOptions meshOptions = request.meshBuildOptions();
         checkCancelled(cancellation);
 
-        try (InstanceResourceSource archive = request.clientJar().isEmpty()
-                ? null
-                : InstanceResourceSource.open(
-                        worldDirectory,
-                        request.clientJar().orElseThrow(),
-                        request.minecraftVersion().orElseThrow(),
-                        request.instanceDirectory().orElse(null),
-                        cancellation,
-                        ignored -> {})) {
-            checkCancelled(cancellation);
+        try (GltfWorldSource worldSource = GltfWorldSource.open(worldDirectory, request, targetDimension, progress)) {
+            VoxelAreaLoadResult area = worldSource.area();
+            BlockTextureSet textures = worldSource.textures();
+            long anchorWorldX = worldSource.anchorWorldX();
+            long anchorWorldZ = worldSource.anchorWorldZ();
 
-            int totalLoadChunks = request.chunks().expanded(1).coordinates().size();
-            progress.onProgress(SceneExportProgress.Stage.LOADING_CHUNKS, 0, totalLoadChunks, "正在读取区块");
-            VoxelAreaLoadResult area = new VoxelAreaLoader().load(
-                    new VoxelAreaRequest(worldDirectory, targetDimension.id(), request.chunks()),
-                    cancellation,
-                    (coordinate, status, completed, total) -> progress.onProgress(
-                            SceneExportProgress.Stage.LOADING_CHUNKS,
-                            completed,
-                            total,
-                            "正在读取区块 " + completed + "/" + total));
-            checkCancelled(cancellation);
-
-            BlockTextureSet textures = archive == null
-                    ? null
-                    : BlockTextureSet.load(
-                            archive,
-                            area,
-                            cancellation,
-                            request.modelRules(),
-                            (message, completed, total) -> progress.onProgress(
-                                    SceneExportProgress.Stage.PREPARING_TEXTURES,
-                                    completed,
-                                    total,
-                                    total > 0 ? message + " " + completed + "/" + total : message),
-                            meshOptions);
-            checkCancelled(cancellation);
-
-            long anchorWorldX = Math.multiplyExact((long) request.chunks().minX(), 16L);
-            long anchorWorldZ = Math.multiplyExact((long) request.chunks().minZ(), 16L);
             ExportSceneSummary.Builder summaryBuilder = ExportSceneSummary.builder(anchorWorldX, anchorWorldZ);
             Map<PrototypeKey, PrototypeEntry> prototypes = new LinkedHashMap<>();
 
@@ -126,11 +127,16 @@ final class GltfInstancedExporter {
                     meshOptions,
                     summaryBuilder,
                     prototypes,
+                    granularity,
+                    maxBlockLimit,
                     cancellation);
 
+            String collectLabel = granularity == ExportGranularity.PER_BLOCK_NODES
+                    ? "正在收集逐方块独立节点原型"
+                    : "正在收集逐方块实例化原型";
             List<ChunkCoordinate> coordinates = request.chunks().coordinates();
             int totalBuildChunks = coordinates.size();
-            progress.onProgress(SceneExportProgress.Stage.BUILDING_MESH, 0, totalBuildChunks, "正在收集逐方块实例化原型");
+            progress.onProgress(SceneExportProgress.Stage.BUILDING_MESH, 0, totalBuildChunks, collectLabel);
             int completed = 0;
             for (ChunkCoordinate coordinate : coordinates) {
                 checkCancelled(cancellation);
@@ -147,7 +153,7 @@ final class GltfInstancedExporter {
                         SceneExportProgress.Stage.BUILDING_MESH,
                         completed,
                         totalBuildChunks,
-                        "正在收集逐方块实例化原型 " + completed + "/" + totalBuildChunks);
+                        collectLabel + " " + completed + "/" + totalBuildChunks);
             }
 
             long totalInstances = collector.totalInstances();
@@ -155,16 +161,7 @@ final class GltfInstancedExporter {
                 throw new IOException("No renderable 3D voxel geometry found in selected chunk area");
             }
 
-            if (archive != null) {
-                archive.validateAll();
-                summaryBuilder.addWarning(MeshWarning.Code.RESOURCE_CONTEXT, 1L);
-                for (int i = 0; i < archive.originSamples().size(); i++) {
-                    summaryBuilder.addWarning(MeshWarning.Code.RESOURCE_ORIGIN, 1L);
-                }
-                for (int i = 0; i < archive.warnings().size(); i++) {
-                    summaryBuilder.addWarning(MeshWarning.Code.RESOURCE_WARNING, 1L);
-                }
-            }
+            worldSource.recordArchiveWarnings(summaryBuilder);
 
             for (PrototypeEntry entry : prototypes.values()) {
                 summaryBuilder.includeAnchorBounds(
@@ -178,7 +175,7 @@ final class GltfInstancedExporter {
             summaryBuilder.setBlockCount(totalInstances);
             ExportSceneSummary summary = summaryBuilder.build();
 
-            TextureAtlas sourceAtlas = textures == null ? null : textures.atlas();
+            TextureAtlas sourceAtlas = worldSource.sourceAtlas();
             try (GltfExportSession session = exporter.openStreamingSession(
                     outputDirectory,
                     baseName,
@@ -187,24 +184,97 @@ final class GltfInstancedExporter {
                     anchorWorldZ,
                     sourceAtlas,
                     cancellation)) {
-                int protoIndex = 0;
-                for (PrototypeEntry entry : prototypes.values()) {
-                    checkCancelled(cancellation);
-                    String nodeName = "proto_" + protoIndex + "_" + sanitizeBlockName(entry.originalState().name());
-                    float[] localTranslations = entry.buildLocalTranslations(anchorWorldX, anchorWorldZ);
-                    int[] instanceBiomeRgb = entry.buildInstanceBiomeRgb();
-                    Map<String, Object> extras = entry.buildExtras();
-                    session.appendInstancedPrototype(
-                            nodeName,
-                            entry.batches(),
-                            localTranslations,
-                            instanceBiomeRgb,
-                            extras,
-                            cancellation);
-                    protoIndex++;
+                if (granularity == ExportGranularity.PER_BLOCK_INSTANCED) {
+                    writeInstancedPrototypes(session, prototypes, anchorWorldX, anchorWorldZ, cancellation);
+                } else {
+                    writeBlockNodeHierarchy(session, prototypes, cancellation);
                 }
                 session.setSummary(summary);
                 return session.finish(worldContext, cancellation, progress);
+            }
+        }
+    }
+
+    private static void writeInstancedPrototypes(
+            GltfExportSession session,
+            Map<PrototypeKey, PrototypeEntry> prototypes,
+            long anchorWorldX,
+            long anchorWorldZ,
+            CancellationSignal cancellation) throws IOException {
+        int protoIndex = 0;
+        for (PrototypeEntry entry : prototypes.values()) {
+            checkCancelled(cancellation);
+            String nodeName = "proto_" + protoIndex + "_" + sanitizeBlockName(entry.originalState().name());
+            float[] localTranslations = entry.buildLocalTranslations(anchorWorldX, anchorWorldZ);
+            int[] instanceBiomeRgb = entry.buildInstanceBiomeRgb();
+            Map<String, Object> extras = entry.buildExtras();
+            session.appendInstancedPrototype(
+                    nodeName,
+                    entry.batches(),
+                    localTranslations,
+                    instanceBiomeRgb,
+                    extras,
+                    cancellation);
+            protoIndex++;
+        }
+    }
+
+    private static void writeBlockNodeHierarchy(
+            GltfExportSession session,
+            Map<PrototypeKey, PrototypeEntry> prototypes,
+            CancellationSignal cancellation) throws IOException {
+        TreeMap<String, List<PrototypeEntry>> groupedByBlockId = new TreeMap<>();
+        for (PrototypeEntry entry : prototypes.values()) {
+            groupedByBlockId
+                    .computeIfAbsent(entry.originalState().name(), ignored -> new ArrayList<>())
+                    .add(entry);
+        }
+
+        Map<String, Integer> usedGroupNames = new HashMap<>();
+        int protoIndex = 0;
+        for (Map.Entry<String, List<PrototypeEntry>> group : groupedByBlockId.entrySet()) {
+            checkCancelled(cancellation);
+            String blockId = group.getKey();
+            String sanitizedPath = extractBlockPath(blockId);
+            List<GltfExportSession.BlockNodeChild> children = new ArrayList<>();
+
+            for (PrototypeEntry entry : group.getValue()) {
+                checkCancelled(cancellation);
+                String meshName = "proto_" + protoIndex + "_" + sanitizeBlockName(blockId);
+                int meshIndex = session.appendPrototypeMesh(meshName, entry.batches(), cancellation);
+                protoIndex++;
+                if (meshIndex < 0) {
+                    continue;
+                }
+                Map<String, String> cleanProps = entry.buildCleanProperties();
+                Map<String, String> sharedProps = cleanProps.isEmpty() ? null : cleanProps;
+                String biomeHex = entry.biomeTintHexOrNull();
+                int count = entry.instanceCount();
+                for (int i = 0; i < count; i++) {
+                    long wx = entry.worldX(i);
+                    int wy = entry.worldY(i);
+                    long wz = entry.worldZ(i);
+                    String childName = sanitizedPath + "_" + wx + "_" + wy + "_" + wz;
+                    children.add(new GltfExportSession.BlockNodeChild(
+                            childName,
+                            meshIndex,
+                            wx,
+                            wy,
+                            wz,
+                            blockId,
+                            sharedProps,
+                            biomeHex));
+                }
+            }
+
+            if (!children.isEmpty()) {
+                children.sort(Comparator
+                        .comparingInt(GltfExportSession.BlockNodeChild::y)
+                        .thenComparingLong(GltfExportSession.BlockNodeChild::worldZ)
+                        .thenComparingLong(GltfExportSession.BlockNodeChild::worldX));
+                String groupName = "block_group_"
+                        + GltfExportSession.allocateUniqueSanitizedName(blockId, usedGroupNames);
+                session.appendBlockNodeGroup(groupName, blockId, children);
             }
         }
     }
@@ -215,9 +285,11 @@ final class GltfInstancedExporter {
         private final MeshBuildOptions meshOptions;
         private final ExportSceneSummary.Builder summaryBuilder;
         private final Map<PrototypeKey, PrototypeEntry> prototypes;
+        private final ExportGranularity granularity;
+        private final int maxBlockLimit;
         private final CancellationSignal cancellation;
 
-        private final BlockNeighborhood neighborhood;
+        private final BlockNeighborhood.Cursor neighborhood;
         private final Predicate<BlockState> solidPredicate;
         private final Predicate<BlockState> blocksFlowPredicate;
 
@@ -235,15 +307,19 @@ final class GltfInstancedExporter {
                 MeshBuildOptions meshOptions,
                 ExportSceneSummary.Builder summaryBuilder,
                 Map<PrototypeKey, PrototypeEntry> prototypes,
+                ExportGranularity granularity,
+                int maxBlockLimit,
                 CancellationSignal cancellation) {
             this.area = area;
             this.textures = textures;
             this.meshOptions = meshOptions;
             this.summaryBuilder = summaryBuilder;
             this.prototypes = prototypes;
+            this.granularity = granularity;
+            this.maxBlockLimit = maxBlockLimit;
             this.cancellation = cancellation;
             if (textures != null) {
-                this.neighborhood = new BlockNeighborhood(area, meshOptions);
+                this.neighborhood = new BlockNeighborhood(area, meshOptions).cursor();
                 this.solidPredicate = state -> solidCache.computeIfAbsent(state, key -> {
                     List<BlockTextureSet.Surface> faces = textures.surfaces(key);
                     if (faces == null) {
@@ -266,13 +342,16 @@ final class GltfInstancedExporter {
         }
 
         void collectChunk(ChunkCoordinate coordinate, VoxelChunk chunk) throws ChunkDecodeException, IOException {
-            summaryBuilder.recordInstancedChunk(coordinate);
             long originX = Math.multiplyExact((long) coordinate.x(), 16L);
             long originZ = Math.multiplyExact((long) coordinate.z(), 16L);
             boolean chunkHasEntities = !chunk.blockEntities().isEmpty();
 
             for (ChunkSection section : chunk.sections()) {
                 checkCancelled(cancellation);
+                int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
+                if (!meshOptions.intersectsSection(sectionBaseY, Math.addExact(sectionBaseY, 15))) {
+                    continue;
+                }
                 var uniformOpt = section.uniformState();
                 if (!chunkHasEntities && uniformOpt.isPresent()) {
                     BlockState uniform = uniformOpt.get();
@@ -281,10 +360,12 @@ final class GltfInstancedExporter {
                     }
                 }
 
-                int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
                 for (int localY = 0; localY < 16; localY++) {
                     checkCancelled(cancellation);
                     int y = Math.addExact(sectionBaseY, localY);
+                    if (!meshOptions.includesY(y)) {
+                        continue;
+                    }
                     for (int localZ = 0; localZ < 16; localZ++) {
                         long worldZ = originZ + localZ;
                         for (int localX = 0; localX < 16; localX++) {
@@ -307,6 +388,7 @@ final class GltfInstancedExporter {
                     }
                 }
             }
+            summaryBuilder.recordInstancedChunk(coordinate);
         }
 
         private void collectTexturedBlock(
@@ -319,7 +401,10 @@ final class GltfInstancedExporter {
             BlockEntityData entity = chunk.blockEntity(worldX, y, worldZ).orElse(null);
             BlockState visual = BlockTextureSet.visualState(originalState, entity);
             BlockState renderState = textures.renderState(visual, worldX, y, worldZ);
-            List<BlockTextureSet.Surface> texturedFaces = surfaceCache.computeIfAbsent(renderState, textures::surfaces);
+            if (!surfaceCache.containsKey(renderState)) {
+                surfaceCache.put(renderState, textures.surfaces(renderState));
+            }
+            List<BlockTextureSet.Surface> texturedFaces = surfaceCache.get(renderState);
 
             if (texturedFaces == null && classification.kind() == BlockRenderClass.Kind.FALLBACK) {
                 summaryBuilder.addWarning(MeshWarning.Code.FALLBACK_BLOCK, 1L);
@@ -457,10 +542,16 @@ final class GltfInstancedExporter {
         }
 
         private void recordInstance(PrototypeEntry entry, long worldX, int y, long worldZ) throws IOException {
-            if (totalInstances >= GltfSceneExporter.MAX_INSTANCED_BLOCKS) {
+            if (totalInstances >= maxBlockLimit) {
+                if (granularity == ExportGranularity.PER_BLOCK_NODES) {
+                    throw new IOException(
+                            "Block node export count exceeds limit of "
+                                    + maxBlockLimit
+                                    + " non-air blocks; reduce the selection area, enable minY/maxY height cropping, or switch to ExportGranularity.PER_BLOCK_TYPE / ExportGranularity.PER_BLOCK_INSTANCED");
+                }
                 throw new IOException(
                         "Instanced export block count exceeds limit of "
-                                + GltfSceneExporter.MAX_INSTANCED_BLOCKS
+                                + maxBlockLimit
                                 + " non-air blocks; reduce the selection area or switch to ExportGranularity.MERGED_SURFACE");
             }
             totalInstances++;
@@ -586,6 +677,14 @@ final class GltfInstancedExporter {
                 positions,
                 normals,
                 indices);
+    }
+
+    private static String extractBlockPath(String blockName) {
+        int colon = blockName.indexOf(':');
+        String rawPath = colon >= 0 && colon + 1 < blockName.length()
+                ? blockName.substring(colon + 1)
+                : blockName;
+        return sanitizeBlockName(rawPath);
     }
 
     private static String sanitizeBlockName(String blockName) {
@@ -839,6 +938,33 @@ final class GltfInstancedExporter {
             return protoMaxZ;
         }
 
+        long worldX(int index) {
+            return worldPositions[index * 3];
+        }
+
+        int worldY(int index) {
+            return (int) worldPositions[index * 3 + 1];
+        }
+
+        long worldZ(int index) {
+            return worldPositions[index * 3 + 2];
+        }
+
+        Map<String, String> buildCleanProperties() {
+            TreeMap<String, String> cleanProperties = new TreeMap<>();
+            for (Map.Entry<String, String> prop : originalState.properties().entrySet()) {
+                String key = prop.getKey();
+                if (!key.startsWith("__mcwe_")) {
+                    cleanProperties.put(key, prop.getValue());
+                }
+            }
+            return Collections.unmodifiableMap(cleanProperties);
+        }
+
+        String biomeTintHexOrNull() {
+            return hasBiomeTint ? String.format(Locale.ROOT, "#%06X", representativeRgb) : null;
+        }
+
         float[] buildLocalTranslations(long anchorWorldX, long anchorWorldZ) {
             float[] out = new float[count * 3];
             for (int i = 0; i < count; i++) {
@@ -859,17 +985,11 @@ final class GltfInstancedExporter {
         Map<String, Object> buildExtras() {
             Map<String, Object> extras = new LinkedHashMap<>();
             extras.put("blockId", originalState.name());
-            TreeMap<String, String> cleanProperties = new TreeMap<>();
-            for (Map.Entry<String, String> prop : originalState.properties().entrySet()) {
-                String key = prop.getKey();
-                if (!key.startsWith("__mcwe_")) {
-                    cleanProperties.put(key, prop.getValue());
-                }
-            }
-            extras.put("properties", cleanProperties);
+            extras.put("properties", buildCleanProperties());
             extras.put("instanceCount", count);
-            if (hasBiomeTint) {
-                extras.put("biomeTintHex", String.format(Locale.ROOT, "#%06X", representativeRgb));
+            String hex = biomeTintHexOrNull();
+            if (hex != null) {
+                extras.put("biomeTintHex", hex);
             }
             extras.put("worldPositions", Arrays.copyOf(worldPositions, count * 3));
             return extras;

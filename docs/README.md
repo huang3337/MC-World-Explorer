@@ -36,7 +36,7 @@
 
 Windows 下也可双击根目录的 `run-app.bat`。启动器默认使用本机已有的 Gradle 依赖。首次使用需要下载 Gradle，缺少项目依赖时可在提示处按 Y 联网重试，或直接运行 `.\run-app.bat --online`。批处理在 `build/windows-client/` 准备独立客户端，让 Windows 的显卡偏好只关联本项目。配置和缓存仍位于项目根目录。[渲染与重启设置](FAQ.md#render-settings)
 
-JAR、SDK 构件与 Gradle 测试结果位于 `build/core-0.9.0/`，应用与 SDK 版本以构建元数据为准。本体不会构建或预装专用 Mod 插件，也不恢复旧探索版本的专用插件生成器。无 UI 开发者 SDK 用法见 [SDK 使用指南](SDK_GUIDE.md)，插件编译与接口限制见上方开发说明。
+JAR、SDK 构件与 Gradle 测试结果位于 `build/core-0.9.1/`，应用与 SDK 版本以构建元数据为准。本体不会构建或预装专用 Mod 插件，也不恢复旧探索版本的专用插件生成器。无 UI 开发者 SDK 用法见 [SDK 使用指南](SDK_GUIDE.md)，插件编译与接口限制见上方开发说明。
 
 </details>
 
@@ -47,6 +47,7 @@ JAR、SDK 构件与 Gradle 测试结果位于 `build/core-0.9.0/`，应用与 SD
 
 | 版本 | 记录 |
 |---|---|
+| [V0.9.1](progress/V0.9.1.md) | Blender 友好按方块/按类型拆分导出与 Y 轴高度裁剪 |
 | [V0.9.0](progress/V0.9.0.md) | 可复用三维资产导出闭环（glTF 2.0 / 实例化 / 视口重定位） |
 | [V0.8.2](progress/V0.8.2.md) | 历史遗留收口、1.13–1.19.4 默认状态补全与导出公共抽象层 |
 | [V0.8.1](progress/V0.8.1.md) | 物理双模块拆分（SDK + App）与无 UI 开发者 SDK（关联 Issue #1） |

@@ -196,10 +196,7 @@ public final class WavefrontObjExporter implements SceneExporter {
         Objects.requireNonNull(progress, "progress");
         INSTANCE.validateOptions(options);
         if (verifyBuildOptions) {
-            MeshBuildOptions requestedMeshOptions = new MeshBuildOptions(
-                    options.capSelectionBoundaries(),
-                    options.solidLeaves(),
-                    options.excludedBlockIds());
+            MeshBuildOptions requestedMeshOptions = options.toMeshBuildOptions();
             if (!scene.buildOptions().equals(requestedMeshOptions)) {
                 throw new IllegalArgumentException(
                         "Scene snapshot MeshBuildOptions " + scene.buildOptions()

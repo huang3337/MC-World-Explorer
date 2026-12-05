@@ -3,7 +3,7 @@ plugins {
     id 'maven-publish'
 }
 
-layout.buildDirectory = rootProject.layout.projectDirectory.dir('build/core-0.9.0/sdk')
+layout.buildDirectory = rootProject.layout.projectDirectory.dir('build/core-0.9.1/sdk')
 
 base {
     archivesName = 'mc-world-explorer-sdk'

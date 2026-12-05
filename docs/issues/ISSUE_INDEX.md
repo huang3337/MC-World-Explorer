@@ -1,9 +1,10 @@
 # Issue 编号登记与记录索引
 
-更新于 2026-12-04。按源文件名排序，同一前缀内编号递增。
+更新于 2026-12-05。按源文件名排序，同一前缀内编号递增。
 
 ## 对齐结果
 
+- 2026-12-05，0.9.1 逐方块/按方块类型 glTF 2.0 导出、Y 轴高度裁剪与桌面端弹窗升级审查的 3 项问题已修复归档，3 项中。现有 165 个前缀、275 个已用编号，其中 184 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-12-04，0.9.0 glTF 2.0 导出、桌面端异步导出与 3D 视口重定位审查的 4 项问题已修复归档，1 项高、3 项中。现有 163 个前缀、272 个已用编号，其中 181 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-12-01，0.8.2 历史收口、导出公共抽象层与桌面端缩窗修复审查的 4 项问题已修复归档，1 项高、2 项中、1 项低。现有 161 个前缀、268 个已用编号，其中 177 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-11-27，0.8.1 物理双模块拆分与无 UI 开发者 SDK 审查的 6 项问题已修复归档，1 项严重、4 项高、1 项中。现有 159 个前缀、264 个已用编号，其中 173 个有正文或最终条目，91 个历史缺失编号继续占用。
@@ -74,7 +75,9 @@
 | `GameModelDefinitionContractTest.java` | `GAMEMODELDEFINITIONCONTRACTTEST` | — | — | `ISSUE-GAMEMODELDEFINITIONCONTRACTTEST-001` | 尚未登记问题 |
 | `GeometryTransform.java` | `GEOMETRYTRANSFORM` | — | — | `ISSUE-GEOMETRYTRANSFORM-001` | 尚未登记问题 |
 | `GlfwViewerOrbitController.java` | `GLFWNAV` | — | — | `ISSUE-GLFWNAV-001` | 尚未登记问题 |
+| `GltfBlockTypeExporter.java` | `GLTFBTYPE` | 001 | `ISSUE-GLTFBTYPE-001` | `ISSUE-GLTFBTYPE-002` | [V0.9.1：001](resolved/V0.9.1/GltfBlockTypeExporter.java.md) |
 | `GltfExportSession.java` | `GLTFEXP` | 001 | `ISSUE-GLTFEXP-001` | `ISSUE-GLTFEXP-002` | [V0.9.0：001](resolved/V0.9.0/GltfExportSession.java.md) |
+| `GltfInstancedExporter.java` | `GLTFINST` | 001 | `ISSUE-GLTFINST-001` | `ISSUE-GLTFINST-002` | [V0.9.1：001](resolved/V0.9.1/GltfInstancedExporter.java.md) |
 | `InstanceResourceLocator.java` | `IRLOC` | 001,002,003,004,005 | `ISSUE-IRLOC-005` | `ISSUE-IRLOC-006` | [V0.7.8：005](resolved/V0.7.8/InstanceResourceLocator.java.md)；[V0.7.3：001](resolved/V0.7.3/InstanceResourceLocator.java.md)；[正文缺失登记](#缺失正文登记) |
 | `InstanceResourceSource.java` | `IRSRC` | 001,002,003,004,005,006,007,008,009,010,011,012,013,014,015 | `ISSUE-IRSRC-015` | `ISSUE-IRSRC-016` | [V0.7.3：001](resolved/V0.7.3/InstanceResourceSource.java.md)；[正文缺失登记](#缺失正文登记) |
 | `InstanceResourceSourceTest.java` | `IRSRC_TEST` | — | — | `ISSUE-IRSRC_TEST-001` | 尚未登记问题 |
@@ -100,7 +103,7 @@
 | `MapToolbar.java` | `MAPTOOLBAR` | 001 | `ISSUE-MAPTOOLBAR-001` | `ISSUE-MAPTOOLBAR-002` | [V0.8.2：001](resolved/V0.8.2/MapToolbar.java.md) |
 | `MapViewerController.java` | `MAPVIEW` | 001,002,003,004,005,006,007,008,009,010 | `ISSUE-MAPVIEW-010` | `ISSUE-MAPVIEW-011` | [V0.9.0：010](resolved/V0.9.0/MapViewerController.java.md)；[V0.7.5：009](resolved/V0.7.5/MapViewerController.java.md)； [V0.3：001–002](resolved/V0.3/MapViewerController.java.md)；[V0.3.1：003](resolved/V0.3.1/MapViewerController.java.md)；[V0.7.1：004](resolved/V0.7.1/MapViewerController.java.md)；[V0.7.3：005](resolved/V0.7.3/MapViewerController.java.md)；[V0.7.4：008](resolved/V0.7.4/REVIEW_SUMMARY.md)；[正文缺失登记](#缺失正文登记) |
 | `MapViewport.java` | `VIEWPORT` | 001,002,003,004 | `ISSUE-VIEWPORT-004` | `ISSUE-VIEWPORT-005` | [V0.8.2：004](resolved/V0.8.2/MapViewport.java.md)；[V0.3：001–002](resolved/V0.3/MapViewport.java.md)；[V0.7.4：003](resolved/V0.7.4/REVIEW_SUMMARY.md) |
-| `McWorld.java` | `MCWORLD` | 001 | `ISSUE-MCWORLD-001` | `ISSUE-MCWORLD-002` | [V0.8.1：001](resolved/V0.8.1/McWorld.java.md) |
+| `McWorld.java` | `MCWORLD` | 001,002 | `ISSUE-MCWORLD-002` | `ISSUE-MCWORLD-003` | [V0.9.1：002](resolved/V0.9.1/McWorld.java.md)；[V0.8.1：001](resolved/V0.8.1/McWorld.java.md) |
 | `MeshBatch.java` | `V05-BATCH` | 001,002 | `ISSUE-V05-BATCH-002` | `ISSUE-V05-BATCH-003` | [V0.8.0：002](resolved/V0.8.0/MeshBatch.java.md)；[V0.5：001](resolved/V0.5/MeshBatch.java.md) |
 | `MeshWarning.java` | `MESHWARNING` | — | — | `ISSUE-MESHWARNING-001` | 尚未登记问题 |
 | `ModelParts.java` | `MPARTS` | 001 | `ISSUE-MPARTS-001` | `ISSUE-MPARTS-002` | [正文缺失登记](#缺失正文登记) |

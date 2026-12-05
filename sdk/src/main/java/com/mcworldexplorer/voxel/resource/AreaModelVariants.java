@@ -2,6 +2,7 @@ package com.mcworldexplorer.voxel.resource;
 
 import com.mcworldexplorer.voxel.data.BlockState;
 import com.mcworldexplorer.voxel.io.*;
+import com.mcworldexplorer.voxel.mesh.MeshBuildOptions;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.CancellationException;
@@ -28,7 +29,8 @@ final class AreaModelVariants {
     }
 
     void prepare(VoxelAreaLoadResult area,CancellationSignal cancel,BlockModelResolver resolver,
-            Set<BlockState> states,Map<BlockState,BlockModelResolver.Result> resolved,int[] faceBudget) throws IOException {
+            Set<BlockState> states,Map<BlockState,BlockModelResolver.Result> resolved,int[] faceBudget,
+            MeshBuildOptions buildOptions) throws IOException {
         if(names.isEmpty())return;
         var neighborhood=area.target().expanded(1);
         for(var entry:area.results().entrySet()) {
@@ -38,10 +40,13 @@ final class AreaModelVariants {
             var bounds=BlockTextureSet.LocalBounds.forNeighbor(area.target(),coordinate);
             try {
                 for(var section:chunk.sections()) {
+                    int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
+                    if(!BlockTextureSet.intersectsCollectY(buildOptions, sectionBaseY, Math.addExact(sectionBaseY, 15)))continue;
                     if(!section.containsAny(names))continue;
                     for(int ly=0;ly<16;ly++) {
                         if(cancel.isCancelled()||Thread.currentThread().isInterrupted())throw new CancellationException();
-                        int y=section.sectionY()*16+ly;
+                        int y=Math.addExact(sectionBaseY, ly);
+                        if(!BlockTextureSet.includesCollectY(buildOptions, y))continue;
                         for(int lz=bounds.minZ();lz<=bounds.maxZ();lz++)for(int lx=bounds.minX();lx<=bounds.maxX();lx++) {
                             var physical=section.blockState(lx,ly,lz);
                             if(!names.contains(physical.name()))continue;

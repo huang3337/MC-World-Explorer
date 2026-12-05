@@ -5,26 +5,42 @@ import com.mcworldexplorer.voxel.data.BlockState;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
- * Immutable mesh-construction options controlling boundary capping, leaf solidification, and block filtering.
+ * Immutable mesh-construction options controlling boundary capping, leaf solidification,
+ * block filtering, and optional vertical Y-range clipping.
  */
 public final class MeshBuildOptions {
     private static final Pattern CANONICAL_BLOCK_ID = Pattern.compile("^[a-z0-9_.-]+:[a-z0-9_./-]+$");
-    private static final MeshBuildOptions DEFAULTS = new MeshBuildOptions(false, false, Set.of());
+    private static final MeshBuildOptions DEFAULTS = new MeshBuildOptions(false, false, Set.of(), null, null);
 
     private final boolean capSelectionBoundaries;
     private final boolean solidLeaves;
     private final Set<String> excludedBlockIds;
+    private final Integer minY;
+    private final Integer maxY;
 
     public MeshBuildOptions(
             boolean capSelectionBoundaries,
             boolean solidLeaves,
             Collection<String> excludedBlockIds) {
+        this(capSelectionBoundaries, solidLeaves, excludedBlockIds, null, null);
+    }
+
+    public MeshBuildOptions(
+            boolean capSelectionBoundaries,
+            boolean solidLeaves,
+            Collection<String> excludedBlockIds,
+            Integer minY,
+            Integer maxY) {
         Objects.requireNonNull(excludedBlockIds, "excludedBlockIds");
+        if (minY != null && maxY != null && minY > maxY) {
+            throw new IllegalArgumentException("minY (" + minY + ") must be <= maxY (" + maxY + ")");
+        }
         this.capSelectionBoundaries = capSelectionBoundaries;
         this.solidLeaves = solidLeaves;
         if (excludedBlockIds.isEmpty()) {
@@ -36,6 +52,8 @@ public final class MeshBuildOptions {
             }
             this.excludedBlockIds = Collections.unmodifiableSet(validated);
         }
+        this.minY = minY;
+        this.maxY = maxY;
     }
 
     /**
@@ -62,6 +80,31 @@ public final class MeshBuildOptions {
 
     public Set<String> excludedBlockIds() {
         return excludedBlockIds;
+    }
+
+    public OptionalInt minY() {
+        return minY == null ? OptionalInt.empty() : OptionalInt.of(minY);
+    }
+
+    public OptionalInt maxY() {
+        return maxY == null ? OptionalInt.empty() : OptionalInt.of(maxY);
+    }
+
+    public boolean includesY(int y) {
+        return (minY == null || y >= minY) && (maxY == null || y <= maxY);
+    }
+
+    public boolean intersectsSection(int sectionMinY, int sectionMaxY) {
+        if (sectionMinY > sectionMaxY) {
+            return false;
+        }
+        if (minY != null && sectionMaxY < minY) {
+            return false;
+        }
+        if (maxY != null && sectionMinY > maxY) {
+            return false;
+        }
+        return true;
     }
 
     public boolean isExcluded(String blockName) {
@@ -105,12 +148,14 @@ public final class MeshBuildOptions {
         return this == other || other instanceof MeshBuildOptions that
                 && capSelectionBoundaries == that.capSelectionBoundaries
                 && solidLeaves == that.solidLeaves
-                && excludedBlockIds.equals(that.excludedBlockIds);
+                && excludedBlockIds.equals(that.excludedBlockIds)
+                && Objects.equals(minY, that.minY)
+                && Objects.equals(maxY, that.maxY);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(capSelectionBoundaries, solidLeaves, excludedBlockIds);
+        return Objects.hash(capSelectionBoundaries, solidLeaves, excludedBlockIds, minY, maxY);
     }
 
     @Override
@@ -119,6 +164,8 @@ public final class MeshBuildOptions {
                 + "capSelectionBoundaries=" + capSelectionBoundaries
                 + ", solidLeaves=" + solidLeaves
                 + ", excludedBlockIds=" + excludedBlockIds
+                + ", minY=" + minY
+                + ", maxY=" + maxY
                 + ']';
     }
 
@@ -126,6 +173,8 @@ public final class MeshBuildOptions {
         private boolean capSelectionBoundaries;
         private boolean solidLeaves;
         private final TreeSet<String> excludedBlockIds = new TreeSet<>();
+        private Integer minY;
+        private Integer maxY;
 
         private Builder() {
         }
@@ -156,8 +205,37 @@ public final class MeshBuildOptions {
             return this;
         }
 
+        public Builder minY(int minY) {
+            this.minY = minY;
+            return this;
+        }
+
+        public Builder maxY(int maxY) {
+            this.maxY = maxY;
+            return this;
+        }
+
+        public Builder yRange(int minY, int maxY) {
+            if (minY > maxY) {
+                throw new IllegalArgumentException("minY (" + minY + ") must be <= maxY (" + maxY + ")");
+            }
+            this.minY = minY;
+            this.maxY = maxY;
+            return this;
+        }
+
+        public Builder clearMinY() {
+            this.minY = null;
+            return this;
+        }
+
+        public Builder clearMaxY() {
+            this.maxY = null;
+            return this;
+        }
+
         public MeshBuildOptions build() {
-            return new MeshBuildOptions(capSelectionBoundaries, solidLeaves, excludedBlockIds);
+            return new MeshBuildOptions(capSelectionBoundaries, solidLeaves, excludedBlockIds, minY, maxY);
         }
     }
 }

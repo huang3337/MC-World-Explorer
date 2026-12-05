@@ -2,6 +2,7 @@ package com.mcworldexplorer.voxel.resource;
 
 import com.mcworldexplorer.voxel.data.*;
 import com.mcworldexplorer.voxel.io.*;
+import com.mcworldexplorer.voxel.mesh.MeshBuildOptions;
 import java.io.IOException;
 import java.util.*;
 import static com.mcworldexplorer.voxel.resource.BlockModelResolver.*;
@@ -78,7 +79,7 @@ final class BlockTintPreparation {
 
     static BlockTintPreparation prepare(BuiltinBlockModels source, VoxelAreaLoadResult area, CancellationSignal cancel,
             Set<BlockState> states, Map<BlockState, Result> resolved, Map<BlockState, Dependencies> dependencies,
-            AreaModelVariants weighted, ModelRuleRegistry rules) throws IOException {
+            AreaModelVariants weighted, ModelRuleRegistry rules, MeshBuildOptions buildOptions) throws IOException {
         var output = new BlockTintPreparation();
         var colors = new BlockTintResolver(source, rules);
         var contextual = new HashSet<String>();
@@ -109,15 +110,18 @@ final class BlockTintPreparation {
             if (loaded.chunk() == null) continue;
             try {
                 for (var section : loaded.chunk().sections()) {
+                    int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
+                    if (!buildOptions.intersectsSection(sectionBaseY, Math.addExact(sectionBaseY, 15))) continue;
                     if (!section.containsAny(contextual)) continue;
                     for (int y = 0; y < 16; y++) {
                         if (cancel.isCancelled() || Thread.currentThread().isInterrupted())
                             throw new java.util.concurrent.CancellationException("颜色准备已取消");
+                        int wy = Math.addExact(sectionBaseY, y);
+                        if (!buildOptions.includesY(wy)) continue;
                         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
                             var physical = section.blockState(x, y, z);
                             if (!contextual.contains(physical.name())) continue;
                             long wx = (long) coordinate.x() * 16 + x, wz = (long) coordinate.z() * 16 + z;
-                            int wy = section.sectionY() * 16 + y;
 
                             var state = BlockTextureSet.visualState(physical, loaded.chunk().blockEntity(wx, wy, wz).orElse(null));
                             state = weighted.state(state, wx, wy, wz);

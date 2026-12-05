@@ -15,10 +15,14 @@ import com.mcworldexplorer.voxel.mesh.MeshWarning;
 import com.mcworldexplorer.voxel.mesh.RenderLayer;
 import com.mcworldexplorer.voxel.mesh.VoxelSceneSnapshot;
 import net.kyori.adventure.nbt.BinaryTagIO;
+import net.kyori.adventure.nbt.BinaryTagTypes;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.ListBinaryTag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -173,6 +177,8 @@ class SceneExportAbstractionTest {
         VoxelSceneSnapshot scene = buildNonZeroAnchorScene();
         List<SceneExportOptions> unsupported = List.of(
                 SceneExportOptions.builder().granularity(ExportGranularity.PER_BLOCK_INSTANCED).build(),
+                SceneExportOptions.builder().granularity(ExportGranularity.PER_BLOCK_TYPE).build(),
+                SceneExportOptions.builder().granularity(ExportGranularity.PER_BLOCK_NODES).build(),
                 SceneExportOptions.builder().textureMode(ExportTextureMode.SEPARATE_TEXTURES).build());
 
         for (int i = 0; i < unsupported.size(); i++) {
@@ -183,16 +189,43 @@ class SceneExportAbstractionTest {
             assertFalse(Files.exists(targetDir), "Must not create directory when options are unsupported");
         }
 
+        Path worldDir = createSyntheticWorld(tempDir.resolve("granularity_guard_world"));
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        SceneBuildRequest req = SceneBuildRequest.of(ChunkRectangle.target(0, 0, 0, 0));
+        for (ExportGranularity granularity : ExportGranularity.values()) {
+            SceneExportOptions opts = SceneExportOptions.builder().granularity(granularity).build();
+            assertDoesNotThrow(() -> GltfSceneExporter.glb().validateOptions(opts));
+            assertDoesNotThrow(() -> GltfSceneExporter.gltf().validateOptions(opts));
+            if (granularity != ExportGranularity.MERGED_SURFACE) {
+                Path glbDir = tempDir.resolve("guard_glb_" + granularity.name());
+                Path gltfDir = tempDir.resolve("guard_gltf_" + granularity.name());
+                assertThrows(UnsupportedOperationException.class,
+                        () -> GltfSceneExporter.glb().exportScene(scene, glbDir, "never_created", opts));
+                assertThrows(UnsupportedOperationException.class,
+                        () -> GltfSceneExporter.gltf().exportScene(scene, gltfDir, "never_created", opts));
+                assertFalse(Files.exists(glbDir));
+                assertFalse(Files.exists(gltfDir));
+            }
+        }
+        assertDoesNotThrow(() -> Files.exists(world.directory()));
+        assertNotNull(req);
+
         List<SceneExportOptions> mismatchedMeshOptions = List.of(
                 SceneExportOptions.builder().capSelectionBoundaries(true).build(),
                 SceneExportOptions.builder().solidLeaves(true).build(),
-                SceneExportOptions.builder().excludeBlockId("minecraft:bedrock").build());
+                SceneExportOptions.builder().excludeBlockId("minecraft:bedrock").build(),
+                SceneExportOptions.builder().minY(60).build(),
+                SceneExportOptions.builder().maxY(70).build());
         for (int i = 0; i < mismatchedMeshOptions.size(); i++) {
             SceneExportOptions opts = mismatchedMeshOptions.get(i);
             Path targetDir = tempDir.resolve("mismatched_" + i);
+            Path gltfTargetDir = tempDir.resolve("mismatched_gltf_" + i);
             assertThrows(IllegalArgumentException.class,
                     () -> WavefrontObjExporter.instance().exportScene(scene, targetDir, "never_created", opts));
+            assertThrows(IllegalArgumentException.class,
+                    () -> GltfSceneExporter.glb().exportScene(scene, gltfTargetDir, "never_created", opts));
             assertFalse(Files.exists(targetDir), "Must not create directory when snapshot buildOptions mismatch");
+            assertFalse(Files.exists(gltfTargetDir));
         }
 
         for (String badId : List.of("", "  ", "stone", "minecraft:", ":stone", "MINECRAFT:stone", "minecraft:stone\\bar")) {
@@ -255,6 +288,74 @@ class SceneExportAbstractionTest {
         assertTrue(optsJson.get("capSelectionBoundaries").getAsBoolean());
         assertTrue(optsJson.get("solidLeaves").getAsBoolean());
         assertEquals("minecraft:bedrock", optsJson.getAsJsonArray("excludedBlockIds").get(0).getAsString());
+        assertFalse(optsJson.has("minY"));
+        assertFalse(optsJson.has("maxY"));
+    }
+
+    @Test
+    void yRangeValidationAndIntersectionMergingWorkAcrossExporters() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> SceneExportOptions.builder().yRange(12, 11));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportOptions.builder().minY(12).maxY(11).build());
+
+        SceneExportOptions cleared = SceneExportOptions.builder()
+                .yRange(10, 20)
+                .clearMinY()
+                .clearMaxY()
+                .build();
+        assertTrue(cleared.minY().isEmpty());
+        assertTrue(cleared.maxY().isEmpty());
+
+        Path worldDir = createMultiLayerWorld(tempDir.resolve("y_merge_world"));
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        ChunkRectangle area = ChunkRectangle.target(0, 0, 0, 0);
+
+        // Intersection of [2, 10] and [4, 7] -> [4, 7]
+        SceneBuildRequest reqRange = SceneBuildRequest.builder(area)
+                .meshBuildOptions(MeshBuildOptions.builder().yRange(2, 10).build())
+                .build();
+        SceneExportOptions optsRange = SceneExportOptions.builder()
+                .yRange(4, 7)
+                .capSelectionBoundaries(true)
+                .writeMetadataSidecar(true)
+                .build();
+
+        SceneExportResult objRes = world.exportScene(
+                reqRange, tempDir.resolve("merge_obj"), "merged", WavefrontObjExporter.instance(), optsRange);
+        JsonObject objMeta = JsonParser.parseString(
+                Files.readString(objRes.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(4, objMeta.getAsJsonObject("options").get("minY").getAsInt());
+        assertEquals(7, objMeta.getAsJsonObject("options").get("maxY").getAsInt());
+        JsonObject objBounds = objMeta.getAsJsonObject("coordinateSystem").getAsJsonObject("bounds");
+        assertEquals(4.0, objBounds.getAsJsonArray("min").get(1).getAsDouble(), 1e-6);
+        assertEquals(8.0, objBounds.getAsJsonArray("max").get(1).getAsDouble(), 1e-6);
+
+        // One-sided bounds from request (minY=4) and options (maxY=7) merge into [4, 7]
+        SceneBuildRequest reqMinOnly = SceneBuildRequest.builder(area)
+                .meshBuildOptions(MeshBuildOptions.builder().minY(4).build())
+                .build();
+        SceneExportOptions optsMaxOnly = SceneExportOptions.builder()
+                .maxY(7)
+                .capSelectionBoundaries(true)
+                .writeMetadataSidecar(true)
+                .build();
+        SceneExportResult glbRes = world.exportScene(
+                reqMinOnly, tempDir.resolve("merge_glb"), "merged_glb", GltfSceneExporter.glb(), optsMaxOnly);
+        JsonObject glbMeta = JsonParser.parseString(
+                Files.readString(glbRes.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(4, glbMeta.getAsJsonObject("options").get("minY").getAsInt());
+        assertEquals(7, glbMeta.getAsJsonObject("options").get("maxY").getAsInt());
+        assertEquals(objRes.vertexCount(), glbRes.vertexCount());
+        assertEquals(objRes.faceCount(), glbRes.faceCount());
+
+        // Empty intersection -> immediate IllegalArgumentException before any I/O
+        SceneBuildRequest reqHigh = SceneBuildRequest.builder(area)
+                .meshBuildOptions(MeshBuildOptions.builder().minY(10).build())
+                .build();
+        SceneExportOptions optsLow = SceneExportOptions.builder().maxY(5).build();
+        Path emptyIntersectionDir = tempDir.resolve("empty_intersection");
+        assertThrows(IllegalArgumentException.class, () -> world.exportScene(
+                reqHigh, emptyIntersectionDir, "nope", GltfSceneExporter.glb(), optsLow));
+        assertFalse(Files.exists(emptyIntersectionDir));
     }
 
     @Test
@@ -334,6 +435,57 @@ class SceneExportAbstractionTest {
         assertEquals(x, actual[0], 1e-5);
         assertEquals(y, actual[1], 1e-5);
         assertEquals(z, actual[2], 1e-5);
+    }
+
+    private static Path createMultiLayerWorld(Path worldDir) throws Exception {
+        Files.createDirectories(worldDir.resolve("region"));
+        CompoundBinaryTag version = CompoundBinaryTag.builder()
+                .putString("Name", "1.21.1")
+                .putInt("Id", 3955)
+                .build();
+        CompoundBinaryTag data = CompoundBinaryTag.builder()
+                .putString("LevelName", "Multi Layer Test World")
+                .putInt("GameType", 1)
+                .putInt("SpawnX", 8)
+                .putInt("SpawnY", 80)
+                .putInt("SpawnZ", 8)
+                .putLong("LastPlayed", 1_700_000_000_000L)
+                .put("Version", version)
+                .build();
+        CompoundBinaryTag root = CompoundBinaryTag.builder().put("Data", data).build();
+        BinaryTagIO.writer().write(root, worldDir.resolve("level.dat"), BinaryTagIO.Compression.GZIP);
+
+        List<String> paletteNames = List.of("minecraft:air", "minecraft:bedrock", "minecraft:stone", "minecraft:oak_planks");
+        var palette = ListBinaryTag.builder(BinaryTagTypes.COMPOUND);
+        for (String name : paletteNames) {
+            palette.add(CompoundBinaryTag.builder().putString("Name", name).build());
+        }
+        long[] packed = new long[256];
+        for (int y = 0; y <= 11; y++) {
+            int paletteIdx = y <= 3 ? 1 : (y <= 7 ? 2 : 3);
+            int idx = y * 256 + 4 * 16 + 4;
+            packed[idx / 16] |= (long) paletteIdx << ((idx % 16) * 4);
+        }
+        var section = CompoundBinaryTag.builder()
+                .putInt("Y", 0)
+                .put("block_states", CompoundBinaryTag.builder()
+                        .put("palette", palette.build())
+                        .putLongArray("data", packed)
+                        .build())
+                .build();
+        var chunkRoot = CompoundBinaryTag.builder()
+                .put("sections", ListBinaryTag.builder(BinaryTagTypes.COMPOUND).add(section).build())
+                .build();
+        ByteArrayOutputStream nbtOut = new ByteArrayOutputStream();
+        BinaryTagIO.writer().write(chunkRoot, nbtOut, BinaryTagIO.Compression.NONE);
+        byte[] payload = nbtOut.toByteArray();
+        ByteBuffer regionBytes = ByteBuffer.allocate(3 * 4096);
+        regionBytes.putInt(0, (2 << 8) | 1);
+        regionBytes.putInt(4096, 1);
+        regionBytes.position(2 * 4096);
+        regionBytes.putInt(payload.length + 1).put((byte) 3).put(payload);
+        Files.write(worldDir.resolve("region").resolve("r.0.0.mca"), regionBytes.array());
+        return worldDir;
     }
 
     private static Path createSyntheticWorld(Path worldDir) throws Exception {

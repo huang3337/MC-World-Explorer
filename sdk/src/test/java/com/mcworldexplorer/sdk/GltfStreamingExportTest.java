@@ -233,6 +233,66 @@ class GltfStreamingExportTest {
         assertDirectoryClean(instDir);
     }
 
+    @Test
+    void yRangeClipsStreamingAndSnapshotGltfIdenticallyAndRejectsEmptyRange() throws Exception {
+        Path worldDir = tempDir.resolve("yrange_stream_world");
+        Files.createDirectories(worldDir.resolve("region"));
+        writeLevelDat(worldDir, "Y Range Streaming World");
+
+        Path region = worldDir.resolve("region/r.0.0.mca");
+        // Section 0 (Y=0..15): stone at Y=4; Section 4 (Y=64..79): oak_planks at Y=68
+        writeBlocksInSectionRegion(region, 0, 0, 0, Map.of(blockIndex(3, 4, 3), "minecraft:stone"));
+        writeBlocksInSectionRegion(region, 0, 0, 4, Map.of(blockIndex(5, 4, 5), "minecraft:oak_planks"));
+
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        ChunkRectangle area = ChunkRectangle.target(0, 0, 0, 0);
+
+        SceneBuildRequest req = SceneBuildRequest.builder(area).build();
+        SceneExportOptions yOpts = SceneExportOptions.builder()
+                .yRange(64, 80)
+                .originMode(ExportOriginMode.ANCHOR)
+                .writeMetadataSidecar(true)
+                .build();
+
+        SceneExportResult streamRes = world.exportScene(
+                req, tempDir.resolve("yrange_stream"), "clipped", GltfSceneExporter.glb(), yOpts);
+        VoxelSceneSnapshot snapshot = world.buildScene(SceneBuildRequest.builder(area)
+                .meshBuildOptions(yOpts.toMeshBuildOptions())
+                .build());
+        assertEquals(1, snapshot.blockCount());
+        assertEquals(68.0, snapshot.bounds().minY(), 1e-6);
+        assertEquals(69.0, snapshot.bounds().maxY(), 1e-6);
+
+        SceneExportResult snapRes = GltfSceneExporter.glb().exportScene(
+                snapshot, tempDir.resolve("yrange_snap"), "clipped", yOpts);
+        assertResultsAndMetadataMatch(streamRes, snapRes, true);
+        assertGlbNodesAndBoundsMatch(streamRes.primaryFile(), snapRes.primaryFile());
+
+        JsonObject meta = JsonParser.parseString(
+                Files.readString(streamRes.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(64, meta.getAsJsonObject("options").get("minY").getAsInt());
+        assertEquals(80, meta.getAsJsonObject("options").get("maxY").getAsInt());
+        JsonObject bounds = meta.getAsJsonObject("coordinateSystem").getAsJsonObject("bounds");
+        assertEquals(68.0, bounds.getAsJsonArray("min").get(1).getAsDouble(), 1e-6);
+        assertEquals(69.0, bounds.getAsJsonArray("max").get(1).getAsDouble(), 1e-6);
+
+        // Clipping to an empty Y range (16..32) must throw IOException cleanly across all exporters.
+        SceneExportOptions emptyObjOpts = SceneExportOptions.builder().yRange(16, 32).build();
+        SceneExportOptions emptyInstOpts = SceneExportOptions.builder()
+                .granularity(ExportGranularity.PER_BLOCK_INSTANCED)
+                .yRange(16, 32)
+                .build();
+        Path emptyObjDir = tempDir.resolve("yrange_empty_obj");
+        Path emptyGlbDir = tempDir.resolve("yrange_empty_glb");
+        Path emptyInstDir = tempDir.resolve("yrange_empty_inst");
+        assertThrows(IOException.class, () -> world.exportScene(req, emptyObjDir, "empty", WavefrontObjExporter.instance(), emptyObjOpts));
+        assertThrows(IOException.class, () -> world.exportScene(req, emptyGlbDir, "empty", GltfSceneExporter.glb(), emptyObjOpts));
+        assertThrows(IOException.class, () -> world.exportScene(req, emptyInstDir, "empty", GltfSceneExporter.glb(), emptyInstOpts));
+        assertDirectoryClean(emptyObjDir);
+        assertDirectoryClean(emptyGlbDir);
+        assertDirectoryClean(emptyInstDir);
+    }
+
     private static void assertDirectoryClean(Path dir) throws IOException {
         if (!Files.exists(dir)) {
             return;

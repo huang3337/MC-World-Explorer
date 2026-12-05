@@ -43,14 +43,14 @@ public final class BlockNeighborhood {
         return new Query(state,result.status(),coordinate,result.status()==ChunkLoadStatus.SUCCESS?"":result.detail());
     }
 
-    Cursor cursor(){return new Cursor();}
+    public Cursor cursor(){return new Cursor();}
 
     /** One per mesh build. Reuses the last chunk and immutable palette sample across faces. */
-    final class Cursor {
+    public final class Cursor {
         private ChunkCoordinate lastChunk;
         private ChunkLoadResult lastResult;
         private Query lastQuery;
-        Query query(long worldX,int y,long worldZ)throws ChunkDecodeException {
+        public Query query(long worldX,int y,long worldZ)throws ChunkDecodeException {
             int chunkX=Math.toIntExact(Math.floorDiv(worldX,16L)),chunkZ=Math.toIntExact(Math.floorDiv(worldZ,16L));
             if(lastChunk==null || lastChunk.x()!=chunkX || lastChunk.z()!=chunkZ){
                 lastChunk=new ChunkCoordinate(chunkX,chunkZ);
