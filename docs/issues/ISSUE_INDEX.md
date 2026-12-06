@@ -1,9 +1,12 @@
 # Issue 编号登记与记录索引
 
-更新于 2026-12-01。按源文件名排序，同一前缀内编号递增。
+更新于 2026-12-06。按源文件名排序，同一前缀内编号递增。
 
 ## 对齐结果
 
+- 2026-12-06，0.9.2 方块级精确三维 AABB 裁剪、静态自发光/增强 PBR 材质、复合流体液面分类、便携版首启导入竞态及桌面端导出弹窗审查的 8 项问题已修复归档，3 项高、5 项中。现有 166 个前缀、283 个已用编号，其中 192 个有正文或最终条目，91 个历史缺失编号继续占用。
+- 2026-12-05，0.9.1 逐方块/按方块类型 glTF 2.0 导出、Y 轴高度裁剪与桌面端弹窗升级审查的 3 项问题已修复归档，3 项中。现有 165 个前缀、275 个已用编号，其中 184 个有正文或最终条目，91 个历史缺失编号继续占用。
+- 2026-12-04，0.9.0 glTF 2.0 导出、桌面端异步导出与 3D 视口重定位审查的 4 项问题已修复归档，1 项高、3 项中。现有 163 个前缀、272 个已用编号，其中 181 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-12-01，0.8.2 历史收口、导出公共抽象层与桌面端缩窗修复审查的 4 项问题已修复归档，1 项高、2 项中、1 项低。现有 161 个前缀、268 个已用编号，其中 177 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-11-27，0.8.1 物理双模块拆分与无 UI 开发者 SDK 审查的 6 项问题已修复归档，1 项严重、4 项高、1 项中。现有 159 个前缀、264 个已用编号，其中 173 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-11-26，0.8.0 GPU 顶点群系着色与双层共面遮罩管线审查的 4 项问题已修复归档，3 项高、1 项中。现有 156 个前缀、258 个已用编号，其中 167 个有正文或最终条目，91 个历史缺失编号继续占用。
@@ -32,8 +35,6 @@
 
 这些编号的保留价值是防止重用、维持旧引用和分配顺序；它们不能证明修复已完成、功能受支持或测试已通过。不为缺失项创建空白问题文档。以后只有取得可靠原文或重新核实的证据，才更新其状态，并注明证据时点。
 
-本地核对明细：`build/index-history-check-20261105/history-audit.json`（不上传）。
-
 ## 编号与正文
 
 | 源文件 | 编号前缀 | 已使用编号 | 最后使用 | 下一编号 | 记录对齐 |
@@ -41,6 +42,7 @@
 | `AboutDialog.java` | `ABOUTDIALOG` | 001 | `ISSUE-ABOUTDIALOG-001` | `ISSUE-ABOUTDIALOG-002` | [V0.7.9：001](resolved/V0.7.9/AboutDialog.java.md) |
 | `App.java` | `APP` | 001,002,003,004,005 | `ISSUE-APP-005` | `ISSUE-APP-006` | [V0.1.1：001–005](resolved/V0.1.1/App.java.md) |
 | `BlockClassifier.java` | `V05-CLASS` | 001 | `ISSUE-V05-CLASS-001` | `ISSUE-V05-CLASS-002` | [V0.5：001](resolved/V0.5/BlockClassifier.java.md) |
+| `BlockMaterialClassifier.java` | `MATCLASS` | 001,002,003 | `ISSUE-MATCLASS-003` | `ISSUE-MATCLASS-004` | [V0.9.2：001–003](resolved/V0.9.2/BlockMaterialClassifier.java.md) |
 | `BlockModelResolver.java` | `BMODEL` | 001,002,003,004,005,006,007,008,009,010,011,012,013,014,015,016,017,018,019,020,021,022,023,024,025,026,027,028,029,030,031,032 | `ISSUE-BMODEL-032` | `ISSUE-BMODEL-033` | [V0.7.8：032](resolved/V0.7.8/BlockModelResolver.java.md)；[V0.7.2：001–003](resolved/V0.7.2/BlockModelResolver.java.md)；[V0.7.3：004–007](resolved/V0.7.3/BlockModelResolver.java.md)；[正文缺失登记](#缺失正文登记) |
 | `BlockModelResolverTest.java` | `BLOCKMODELRESOLVERTEST` | — | — | `ISSUE-BLOCKMODELRESOLVERTEST-001` | 尚未登记问题 |
 | `BlockResourceDiagnostic.java` | `BLOCKRESOURCEDIAGNOSTIC` | — | — | `ISSUE-BLOCKRESOURCEDIAGNOSTIC-001` | 尚未登记问题 |
@@ -73,6 +75,9 @@
 | `GameModelDefinitionContractTest.java` | `GAMEMODELDEFINITIONCONTRACTTEST` | — | — | `ISSUE-GAMEMODELDEFINITIONCONTRACTTEST-001` | 尚未登记问题 |
 | `GeometryTransform.java` | `GEOMETRYTRANSFORM` | — | — | `ISSUE-GEOMETRYTRANSFORM-001` | 尚未登记问题 |
 | `GlfwViewerOrbitController.java` | `GLFWNAV` | — | — | `ISSUE-GLFWNAV-001` | 尚未登记问题 |
+| `GltfBlockTypeExporter.java` | `GLTFBTYPE` | 001 | `ISSUE-GLTFBTYPE-001` | `ISSUE-GLTFBTYPE-002` | [V0.9.1：001](resolved/V0.9.1/GltfBlockTypeExporter.java.md) |
+| `GltfExportSession.java` | `GLTFEXP` | 001,002,003 | `ISSUE-GLTFEXP-003` | `ISSUE-GLTFEXP-004` | [V0.9.2：002–003](resolved/V0.9.2/GltfExportSession.java.md)；[V0.9.0：001](resolved/V0.9.0/GltfExportSession.java.md) |
+| `GltfInstancedExporter.java` | `GLTFINST` | 001,002 | `ISSUE-GLTFINST-002` | `ISSUE-GLTFINST-003` | [V0.9.2：002](resolved/V0.9.2/GltfInstancedExporter.java.md)；[V0.9.1：001](resolved/V0.9.1/GltfInstancedExporter.java.md) |
 | `InstanceResourceLocator.java` | `IRLOC` | 001,002,003,004,005 | `ISSUE-IRLOC-005` | `ISSUE-IRLOC-006` | [V0.7.8：005](resolved/V0.7.8/InstanceResourceLocator.java.md)；[V0.7.3：001](resolved/V0.7.3/InstanceResourceLocator.java.md)；[正文缺失登记](#缺失正文登记) |
 | `InstanceResourceSource.java` | `IRSRC` | 001,002,003,004,005,006,007,008,009,010,011,012,013,014,015 | `ISSUE-IRSRC-015` | `ISSUE-IRSRC-016` | [V0.7.3：001](resolved/V0.7.3/InstanceResourceSource.java.md)；[正文缺失登记](#缺失正文登记) |
 | `InstanceResourceSourceTest.java` | `IRSRC_TEST` | — | — | `ISSUE-IRSRC_TEST-001` | 尚未登记问题 |
@@ -85,8 +90,8 @@
 | `LevelDatReader.java` | `LEVELDAT` | 001,002,003,004,005,006,007,008 | `ISSUE-LEVELDAT-008` | `ISSUE-LEVELDAT-009` | [V0.7.5：007–008](resolved/V0.7.5/LevelDatReader.java.md)、[V0.1.1：001–006](resolved/V0.1.1/LevelDatReader.java.md) |
 | `LwjglV04Renderer.java` | `LWJGLRENDER` | 001 | `ISSUE-LWJGLRENDER-001` | `ISSUE-LWJGLRENDER-002` | [V0.4：001](resolved/V0.4/LwjglV04Renderer.java.md) |
 | `LwjglV05Launcher.java` | `V05-MEM` | 001 | `ISSUE-V05-MEM-001` | `ISSUE-V05-MEM-002` | [V0.5：001](resolved/V0.5/LwjglV05Launcher.java.md) |
-| `LwjglViewerWindow.java` | `LWJWIN` | — | — | `ISSUE-LWJWIN-001` | 尚未登记问题 |
-| `MainController.java` | `CONTROLLER` | 001,002,003,004,005,006,007,008,009,010,011,012,013,014,015,016,017 | `ISSUE-CONTROLLER-017` | `ISSUE-CONTROLLER-018` | [V0.7.9：017](resolved/V0.7.9/MainController.java.md)；[V0.1.1：001–009](resolved/V0.1.1/MainController.java.md)；[V0.2：010–011](resolved/V0.2/MainController.java.md)；[V0.2.1：012–014](resolved/V0.2.1/MainController.java.md)；[V0.7：015–016](resolved/V0.7/MainController.java.md) |
+| `LwjglViewerWindow.java` | `LWJWIN` | 001 | `ISSUE-LWJWIN-001` | `ISSUE-LWJWIN-002` | [V0.9.0：001](resolved/V0.9.0/LwjglViewerWindow.java.md) |
+| `MainController.java` | `CONTROLLER` | 001,002,003,004,005,006,007,008,009,010,011,012,013,014,015,016,017,018 | `ISSUE-CONTROLLER-018` | `ISSUE-CONTROLLER-019` | [V0.9.2：018](resolved/V0.9.2/MainController.java.md)；[V0.7.9：017](resolved/V0.7.9/MainController.java.md)；[V0.1.1：001–009](resolved/V0.1.1/MainController.java.md)；[V0.2：010–011](resolved/V0.2/MainController.java.md)；[V0.2.1：012–014](resolved/V0.2.1/MainController.java.md)；[V0.7：015–016](resolved/V0.7/MainController.java.md) |
 | `MapCacheStorage.java` | `MAPCACHESTORAGE` | 001 | `ISSUE-MAPCACHESTORAGE-001` | `ISSUE-MAPCACHESTORAGE-002` | [V0.7.5：001](resolved/V0.7.5/MapCacheStorage.java.md) |
 | `MapRenderDevice.java` | `MAPRENDERDEVICE` | 001 | `ISSUE-MAPRENDERDEVICE-001` | `ISSUE-MAPRENDERDEVICE-002` | [V0.7.5：001](resolved/V0.7.5/MapRenderDevice.java.md) |
 | `MapRenderRequest.java` | `MAPREQ` | 001 | `ISSUE-MAPREQ-001` | `ISSUE-MAPREQ-002` | [V0.8.1：001](resolved/V0.8.1/MapRenderRequest.java.md) |
@@ -96,9 +101,9 @@
 | `MapTileScheduler.java` | `MAPSCHED` | 001,002 | `ISSUE-MAPSCHED-002` | `ISSUE-MAPSCHED-003` | [V0.3：001–002](resolved/V0.3/MapTileScheduler.java.md) |
 | `MapTileService.java` | `MAPSERVICE` | 001 | `ISSUE-MAPSERVICE-001` | `ISSUE-MAPSERVICE-002` | [V0.3：001](resolved/V0.3/MapTileService.java.md) |
 | `MapToolbar.java` | `MAPTOOLBAR` | 001 | `ISSUE-MAPTOOLBAR-001` | `ISSUE-MAPTOOLBAR-002` | [V0.8.2：001](resolved/V0.8.2/MapToolbar.java.md) |
-| `MapViewerController.java` | `MAPVIEW` | 001,002,003,004,005,006,007,008,009 | `ISSUE-MAPVIEW-009` | `ISSUE-MAPVIEW-010` | [V0.7.5：009](resolved/V0.7.5/MapViewerController.java.md)； [V0.3：001–002](resolved/V0.3/MapViewerController.java.md)；[V0.3.1：003](resolved/V0.3.1/MapViewerController.java.md)；[V0.7.1：004](resolved/V0.7.1/MapViewerController.java.md)；[V0.7.3：005](resolved/V0.7.3/MapViewerController.java.md)；[V0.7.4：008](resolved/V0.7.4/REVIEW_SUMMARY.md)；[正文缺失登记](#缺失正文登记) |
+| `MapViewerController.java` | `MAPVIEW` | 001,002,003,004,005,006,007,008,009,010 | `ISSUE-MAPVIEW-010` | `ISSUE-MAPVIEW-011` | [V0.9.0：010](resolved/V0.9.0/MapViewerController.java.md)；[V0.7.5：009](resolved/V0.7.5/MapViewerController.java.md)； [V0.3：001–002](resolved/V0.3/MapViewerController.java.md)；[V0.3.1：003](resolved/V0.3.1/MapViewerController.java.md)；[V0.7.1：004](resolved/V0.7.1/MapViewerController.java.md)；[V0.7.3：005](resolved/V0.7.3/MapViewerController.java.md)；[V0.7.4：008](resolved/V0.7.4/REVIEW_SUMMARY.md)；[正文缺失登记](#缺失正文登记) |
 | `MapViewport.java` | `VIEWPORT` | 001,002,003,004 | `ISSUE-VIEWPORT-004` | `ISSUE-VIEWPORT-005` | [V0.8.2：004](resolved/V0.8.2/MapViewport.java.md)；[V0.3：001–002](resolved/V0.3/MapViewport.java.md)；[V0.7.4：003](resolved/V0.7.4/REVIEW_SUMMARY.md) |
-| `McWorld.java` | `MCWORLD` | 001 | `ISSUE-MCWORLD-001` | `ISSUE-MCWORLD-002` | [V0.8.1：001](resolved/V0.8.1/McWorld.java.md) |
+| `McWorld.java` | `MCWORLD` | 001,002 | `ISSUE-MCWORLD-002` | `ISSUE-MCWORLD-003` | [V0.9.1：002](resolved/V0.9.1/McWorld.java.md)；[V0.8.1：001](resolved/V0.8.1/McWorld.java.md) |
 | `MeshBatch.java` | `V05-BATCH` | 001,002 | `ISSUE-V05-BATCH-002` | `ISSUE-V05-BATCH-003` | [V0.8.0：002](resolved/V0.8.0/MeshBatch.java.md)；[V0.5：001](resolved/V0.5/MeshBatch.java.md) |
 | `MeshWarning.java` | `MESHWARNING` | — | — | `ISSUE-MESHWARNING-001` | 尚未登记问题 |
 | `ModelParts.java` | `MPARTS` | 001 | `ISSUE-MPARTS-001` | `ISSUE-MPARTS-002` | [正文缺失登记](#缺失正文登记) |
@@ -142,6 +147,7 @@
 | `SavedBiomeColors.java` | `SBCOLOR` | 001 | `ISSUE-SBCOLOR-001` | `ISSUE-SBCOLOR-002` | [正文缺失登记](#缺失正文登记) |
 | `SavedFluid.java` | `SAVEDFLUID` | 001 | `ISSUE-SAVEDFLUID-001` | `ISSUE-SAVEDFLUID-002` | [V0.7.8：001](resolved/V0.7.8/SavedFluid.java.md) |
 | `SavedTargetIntegrationTest.java` | `SAVTARGETTEST` | 001 | `ISSUE-SAVTARGETTEST-001` | `ISSUE-SAVTARGETTEST-002` | [正文缺失登记](#缺失正文登记) |
+| `SceneExportDialog.java` | `SCENEEXPORT` | 001,002 | `ISSUE-SCENEEXPORT-002` | `ISSUE-SCENEEXPORT-003` | [V0.9.2：002](resolved/V0.9.2/SceneExportDialog.java.md)；[V0.9.0：001](resolved/V0.9.0/SceneExportDialog.java.md) |
 | `SettingsDialog.java` | `SETTINGSDIALOG` | 001 | `ISSUE-SETTINGSDIALOG-001` | `ISSUE-SETTINGSDIALOG-002` | [V0.7.9：001](resolved/V0.7.9/SettingsDialog.java.md) |
 | `ShaderProgram.java` | `SHADER` | 001 | `ISSUE-SHADER-001` | `ISSUE-SHADER-002` | [V0.4：001](resolved/V0.4/ShaderProgram.java.md) |
 | `StandardBlockTintTest.java` | `TINTSTDTEST` | — | — | `ISSUE-TINTSTDTEST-001` | 尚未登记问题 |

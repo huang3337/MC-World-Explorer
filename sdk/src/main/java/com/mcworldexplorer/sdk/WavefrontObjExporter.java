@@ -3,6 +3,7 @@ package com.mcworldexplorer.sdk;
 import com.mcworldexplorer.voxel.io.CancellationSignal;
 import com.mcworldexplorer.voxel.mesh.ChunkMeshSnapshot;
 import com.mcworldexplorer.voxel.mesh.MeshBatch;
+import com.mcworldexplorer.voxel.mesh.MeshBuildOptions;
 import com.mcworldexplorer.voxel.mesh.RenderLayer;
 import com.mcworldexplorer.voxel.mesh.VoxelSceneSnapshot;
 import com.mcworldexplorer.voxel.resource.TextureAtlas;
@@ -96,7 +97,9 @@ public final class WavefrontObjExporter implements SceneExporter {
                 baseName,
                 SceneExportOptions.defaults(),
                 cancellation,
-                null);
+                SceneExportProgress.NONE,
+                null,
+                false);
         return new ObjExportResult(
                 outcome.objFile(),
                 outcome.mtlFile(),
@@ -117,24 +120,17 @@ public final class WavefrontObjExporter implements SceneExporter {
         if (options.granularity() != ExportGranularity.MERGED_SURFACE) {
             throw new UnsupportedOperationException(
                     "ExportGranularity." + options.granularity()
-                            + " is not supported by WavefrontObjExporter in 0.8.2");
+                            + " is not supported by WavefrontObjExporter");
         }
         if (options.textureMode() != ExportTextureMode.BAKED_ATLAS) {
             throw new UnsupportedOperationException(
                     "ExportTextureMode." + options.textureMode()
-                            + " is not supported by WavefrontObjExporter in 0.8.2");
+                            + " is not supported by WavefrontObjExporter");
         }
-        if (options.capSelectionBoundaries()) {
+        if (options.materialProfile() != ExportMaterialProfile.STANDARD) {
             throw new UnsupportedOperationException(
-                    "capSelectionBoundaries is reserved for 0.9.0 and not supported in 0.8.2");
-        }
-        if (options.solidLeaves()) {
-            throw new UnsupportedOperationException(
-                    "solidLeaves is reserved for 0.9.0 and not supported in 0.8.2");
-        }
-        if (!options.excludedBlockIds().isEmpty()) {
-            throw new UnsupportedOperationException(
-                    "excludedBlockIds is reserved for 0.9.0 and not supported in 0.8.2");
+                    "ExportMaterialProfile." + options.materialProfile()
+                            + " is not supported by WavefrontObjExporter");
         }
     }
 
@@ -145,7 +141,18 @@ public final class WavefrontObjExporter implements SceneExporter {
             String baseName,
             SceneExportOptions options,
             CancellationSignal cancellation) throws IOException {
-        return exportWithContext(scene, outputDirectory, baseName, options, cancellation, null);
+        return exportScene(scene, outputDirectory, baseName, options, cancellation, SceneExportProgress.NONE);
+    }
+
+    @Override
+    public SceneExportResult exportScene(
+            VoxelSceneSnapshot scene,
+            Path outputDirectory,
+            String baseName,
+            SceneExportOptions options,
+            CancellationSignal cancellation,
+            SceneExportProgress progress) throws IOException {
+        return exportWithContext(scene, outputDirectory, baseName, options, cancellation, progress, null);
     }
 
     SceneExportResult exportWithContext(
@@ -154,6 +161,7 @@ public final class WavefrontObjExporter implements SceneExporter {
             String baseName,
             SceneExportOptions options,
             CancellationSignal cancellation,
+            SceneExportProgress progress,
             ExportMetadataWriter.WorldContext worldContext) throws IOException {
         ExportOutcome outcome = executeExport(
                 scene,
@@ -161,7 +169,9 @@ public final class WavefrontObjExporter implements SceneExporter {
                 baseName,
                 options,
                 cancellation,
-                worldContext);
+                progress,
+                worldContext,
+                true);
         List<Path> auxiliaryFiles = outcome.atlasFile().isPresent()
                 ? List.of(outcome.mtlFile(), outcome.atlasFile().get())
                 : List.of(outcome.mtlFile());
@@ -181,14 +191,27 @@ public final class WavefrontObjExporter implements SceneExporter {
             String baseName,
             SceneExportOptions options,
             CancellationSignal cancellation,
-            ExportMetadataWriter.WorldContext worldContext) throws IOException {
+            SceneExportProgress progress,
+            ExportMetadataWriter.WorldContext worldContext,
+            boolean verifyBuildOptions) throws IOException {
         Objects.requireNonNull(scene, "scene");
         Objects.requireNonNull(outputDirectory, "outputDirectory");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(cancellation, "cancellation");
+        Objects.requireNonNull(progress, "progress");
         INSTANCE.validateOptions(options);
+        if (verifyBuildOptions) {
+            MeshBuildOptions requestedMeshOptions = options.toMeshBuildOptions();
+            if (!scene.buildOptions().equals(requestedMeshOptions)) {
+                throw new IllegalArgumentException(
+                        "Scene snapshot MeshBuildOptions " + scene.buildOptions()
+                                + " do not match SceneExportOptions " + requestedMeshOptions
+                                + "; build the scene with matching MeshBuildOptions or call McWorld.exportScene(...)");
+            }
+        }
         String safeName = ExportStaging.validateBaseName(baseName);
         checkCancelled(cancellation);
+        progress.onProgress(SceneExportProgress.Stage.WRITING_EXPORT, 0, 3, "正在准备 OBJ 材质与纹理");
 
         TextureAtlas sourceAtlas = scene.atlas().orElse(null);
         int[] sourcePixels = sourceAtlas == null ? null : sourceAtlas.pixels();
@@ -251,25 +274,26 @@ public final class WavefrontObjExporter implements SceneExporter {
                         float u2 = baseUvs[i2 * 2];
                         float v2 = baseUvs[i2 * 2 + 1];
 
-                        Rect baseRect = pixelRect(u0, v0, u1, v1, u2, v2, sourceW, sourceH);
+                        ExportTileCompositor.Rect baseRect = ExportTileCompositor.pixelRect(
+                                u0, v0, u1, v1, u2, v2, sourceW, sourceH);
                         int baseRgb = batch.vertexColor(i0);
 
-                        float minU = (float) baseRect.x0 / sourceW;
-                        float maxU = (float) baseRect.x1 / sourceW;
-                        float minV = (float) baseRect.y0 / sourceH;
-                        float maxV = (float) baseRect.y1 / sourceH;
+                        float minU = (float) baseRect.x0() / sourceW;
+                        float maxU = (float) baseRect.x1() / sourceW;
+                        float minV = (float) baseRect.y0() / sourceH;
+                        float maxV = (float) baseRect.y1() / sourceH;
 
-                        float lu0 = normalizeCoord(u0, minU, maxU);
-                        float lv0 = normalizeCoord(v0, minV, maxV);
-                        float lu1 = normalizeCoord(u1, minU, maxU);
-                        float lv1 = normalizeCoord(v1, minV, maxV);
-                        float lu2 = normalizeCoord(u2, minU, maxU);
-                        float lv2 = normalizeCoord(v2, minV, maxV);
+                        float lu0 = ExportTileCompositor.normalizeCoord(u0, minU, maxU);
+                        float lv0 = ExportTileCompositor.normalizeCoord(v0, minV, maxV);
+                        float lu1 = ExportTileCompositor.normalizeCoord(u1, minU, maxU);
+                        float lv1 = ExportTileCompositor.normalizeCoord(v1, minV, maxV);
+                        float lu2 = ExportTileCompositor.normalizeCoord(u2, minU, maxU);
+                        float lv2 = ExportTileCompositor.normalizeCoord(v2, minV, maxV);
 
                         boolean triOverlay = hasOverlays && overlayRgb[i0] >= 0;
-                        Rect overlayRect = null;
+                        ExportTileCompositor.Rect overlayRect = null;
                         int ovRgb = -1;
-                        OverlayMapping mapping = OverlayMapping.IDENTITY;
+                        ExportTileCompositor.OverlayMapping mapping = ExportTileCompositor.OverlayMapping.IDENTITY;
                         if (triOverlay) {
                             float ou0 = overlayUvs[i0 * 2];
                             float ov0 = overlayUvs[i0 * 2 + 1];
@@ -277,30 +301,31 @@ public final class WavefrontObjExporter implements SceneExporter {
                             float ov1 = overlayUvs[i1 * 2 + 1];
                             float ou2 = overlayUvs[i2 * 2];
                             float ov2 = overlayUvs[i2 * 2 + 1];
-                            overlayRect = pixelRect(ou0, ov0, ou1, ov1, ou2, ov2, sourceW, sourceH);
+                            overlayRect = ExportTileCompositor.pixelRect(
+                                    ou0, ov0, ou1, ov1, ou2, ov2, sourceW, sourceH);
                             ovRgb = overlayRgb[i0];
 
-                            float ominU = (float) overlayRect.x0 / sourceW;
-                            float omaxU = (float) overlayRect.x1 / sourceW;
-                            float ominV = (float) overlayRect.y0 / sourceH;
-                            float omaxV = (float) overlayRect.y1 / sourceH;
-                            mapping = OverlayMapping.fromTriangles(
+                            float ominU = (float) overlayRect.x0() / sourceW;
+                            float omaxU = (float) overlayRect.x1() / sourceW;
+                            float ominV = (float) overlayRect.y0() / sourceH;
+                            float omaxV = (float) overlayRect.y1() / sourceH;
+                            mapping = ExportTileCompositor.OverlayMapping.fromTriangles(
                                     lu0, lv0, lu1, lv1, lu2, lv2,
-                                    normalizeCoord(ou0, ominU, omaxU),
-                                    normalizeCoord(ov0, ominV, omaxV),
-                                    normalizeCoord(ou1, ominU, omaxU),
-                                    normalizeCoord(ov1, ominV, omaxV),
-                                    normalizeCoord(ou2, ominU, omaxU),
-                                    normalizeCoord(ov2, ominV, omaxV));
+                                    ExportTileCompositor.normalizeCoord(ou0, ominU, omaxU),
+                                    ExportTileCompositor.normalizeCoord(ov0, ominV, omaxV),
+                                    ExportTileCompositor.normalizeCoord(ou1, ominU, omaxU),
+                                    ExportTileCompositor.normalizeCoord(ov1, ominV, omaxV),
+                                    ExportTileCompositor.normalizeCoord(ou2, ominU, omaxU),
+                                    ExportTileCompositor.normalizeCoord(ov2, ominV, omaxV));
                         }
 
                         BakedTileKey tileKey = new BakedTileKey(
-                                baseRect.x0, baseRect.y0, baseRect.x1, baseRect.y1, baseRgb,
+                                baseRect.x0(), baseRect.y0(), baseRect.x1(), baseRect.y1(), baseRgb,
                                 triOverlay,
-                                triOverlay ? overlayRect.x0 : 0,
-                                triOverlay ? overlayRect.y0 : 0,
-                                triOverlay ? overlayRect.x1 : 0,
-                                triOverlay ? overlayRect.y1 : 0,
+                                triOverlay ? overlayRect.x0() : 0,
+                                triOverlay ? overlayRect.y0() : 0,
+                                triOverlay ? overlayRect.x1() : 0,
+                                triOverlay ? overlayRect.y1() : 0,
                                 ovRgb,
                                 mapping);
                         ExportTile tile = exportAtlas.bakeOrReuse(tileKey, sourcePixels, sourceW);
@@ -344,10 +369,12 @@ public final class WavefrontObjExporter implements SceneExporter {
             }
 
             checkCancelled(cancellation);
+            progress.onProgress(SceneExportProgress.Stage.WRITING_EXPORT, 1, 3, "正在写入 MTL 材质文件");
             Path stagedMtl = staging.stage(mtlFile, safeName + "_mtl");
             writeMtl(stagedMtl, solidMaterials, texturedMaterials, wroteAtlas ? atlasFile.getFileName().toString() : null);
 
             checkCancelled(cancellation);
+            progress.onProgress(SceneExportProgress.Stage.WRITING_EXPORT, 2, 3, "正在写入 OBJ 几何文件");
             Path stagedObj = staging.stage(objFile, safeName + "_obj");
             int writtenFaces = writeObj(
                     stagedObj,
@@ -368,6 +395,7 @@ public final class WavefrontObjExporter implements SceneExporter {
                 List<Path> auxiliaryFiles = wroteAtlas ? List.of(mtlFile, atlasFile) : List.of(mtlFile);
                 ExportMetadataWriter.write(
                         stagedMetadata,
+                        staging.directory(),
                         SceneExportFormat.WAVEFRONT_OBJ,
                         scene,
                         options,
@@ -381,8 +409,11 @@ public final class WavefrontObjExporter implements SceneExporter {
                         worldContext);
                 writtenMetadata = Optional.of(metadataFile);
             }
+            progress.onProgress(SceneExportProgress.Stage.WRITING_EXPORT, 3, 3, "OBJ 导出文件已暂存");
 
+            progress.onProgress(SceneExportProgress.Stage.COMMITTING, 0, 1, "正在提交导出文件");
             staging.commitAll(cancellation);
+            progress.onProgress(SceneExportProgress.Stage.COMMITTING, 1, 1, "导出完成");
             return new ExportOutcome(objFile, mtlFile, writtenAtlas, writtenMetadata, totalVertices, writtenFaces, materialCount);
         }
     }
@@ -569,64 +600,6 @@ public final class WavefrontObjExporter implements SceneExporter {
                 : "textured_" + layer + "_a" + key.alphaMilli;
     }
 
-    private static Rect pixelRect(
-        float u0, float v0, float u1, float v1, float u2, float v2, int atlasW, int atlasH) {
-        float minU = Math.min(u0, Math.min(u1, u2));
-        float maxU = Math.max(u0, Math.max(u1, u2));
-        float minV = Math.min(v0, Math.min(v1, v2));
-        float maxV = Math.max(v0, Math.max(v1, v2));
-        int x0 = Math.clamp((int) Math.floor(minU * atlasW + 1e-4f), 0, atlasW - 1);
-        int y0 = Math.clamp((int) Math.floor(minV * atlasH + 1e-4f), 0, atlasH - 1);
-        int x1 = Math.clamp((int) Math.ceil(maxU * atlasW - 1e-4f), x0 + 1, atlasW);
-        int y1 = Math.clamp((int) Math.ceil(maxV * atlasH - 1e-4f), y0 + 1, atlasH);
-        return new Rect(x0, y0, x1, y1);
-    }
-
-    private static float normalizeCoord(float value, float min, float max) {
-        float span = max - min;
-        if (span <= 1e-7f) {
-            return 0.5f;
-        }
-        return Math.clamp((value - min) / span, 0.0f, 1.0f);
-    }
-
-    private static int multiplyRgb(int argb, int rgb) {
-        int a = (argb >>> 24) & 0xFF;
-        int r = (((argb >>> 16) & 0xFF) * ((rgb >>> 16) & 0xFF) + 127) / 255;
-        int g = (((argb >>> 8) & 0xFF) * ((rgb >>> 8) & 0xFF) + 127) / 255;
-        int b = ((argb & 0xFF) * (rgb & 0xFF) + 127) / 255;
-        return (a << 24) | (r << 16) | (g << 8) | b;
-    }
-
-    /**
-     * Exact CPU counterpart of {@code /v05/shaders/voxel.frag} Porter-Duff {@code source-over} compositing.
-     */
-    private static int compositeSourceOver(int baseArgb, int topArgb) {
-        float baseA = ((baseArgb >>> 24) & 0xFF) / 255.0f;
-        float topA = ((topArgb >>> 24) & 0xFF) / 255.0f;
-        float outA = topA + baseA * (1.0f - topA);
-        if (outA <= 0.0f) {
-            return 0;
-        }
-        float baseR = ((baseArgb >>> 16) & 0xFF) / 255.0f;
-        float baseG = ((baseArgb >>> 8) & 0xFF) / 255.0f;
-        float baseB = (baseArgb & 0xFF) / 255.0f;
-        float topR = ((topArgb >>> 16) & 0xFF) / 255.0f;
-        float topG = ((topArgb >>> 8) & 0xFF) / 255.0f;
-        float topB = (topArgb & 0xFF) / 255.0f;
-
-        float invTop = 1.0f - topA;
-        float outR = (topR * topA + baseR * baseA * invTop) / outA;
-        float outG = (topG * topA + baseG * baseA * invTop) / outA;
-        float outB = (topB * topA + baseB * baseA * invTop) / outA;
-
-        int a = Math.clamp(Math.round(outA * 255.0f), 0, 255);
-        int r = Math.clamp(Math.round(outR * 255.0f), 0, 255);
-        int g = Math.clamp(Math.round(outG * 255.0f), 0, 255);
-        int b = Math.clamp(Math.round(outB * 255.0f), 0, 255);
-        return (a << 24) | (r << 16) | (g << 8) | b;
-    }
-
     private record ExportOutcome(
             Path objFile,
             Path mtlFile,
@@ -635,62 +608,6 @@ public final class WavefrontObjExporter implements SceneExporter {
             int vertexCount,
             int faceCount,
             int materialCount) {
-    }
-
-    /**
-     * Quantized affine mapping from base local UV {@code (u, v)} in {@code [0,1]^2} to overlay local UV,
-     * evaluated at canonical corners {@code (0,0)}, {@code (1,0)}, and {@code (0,1)} so both triangles of a
-     * rotated/flipped overlay quad produce identical keys and share one baked tile.
-     */
-    private record OverlayMapping(int c00u, int c00v, int c10u, int c10v, int c01u, int c01v) {
-        private static final int SCALE = 1024;
-        static final OverlayMapping IDENTITY = new OverlayMapping(0, 0, SCALE, 0, 0, SCALE);
-
-        static OverlayMapping fromTriangles(
-                float bu0, float bv0, float bu1, float bv1, float bu2, float bv2,
-                float ou0, float ov0, float ou1, float ov1, float ou2, float ov2) {
-            float du1 = bu1 - bu0;
-            float dv1 = bv1 - bv0;
-            float du2 = bu2 - bu0;
-            float dv2 = bv2 - bv0;
-            float det = du1 * dv2 - du2 * dv1;
-            if (Math.abs(det) <= 1e-6f) {
-                return IDENTITY;
-            }
-            float p00u = eval(0.0f, 0.0f, bu0, bv0, dv2, du2, du1, dv1, det, ou0, ou1, ou2);
-            float p00v = eval(0.0f, 0.0f, bu0, bv0, dv2, du2, du1, dv1, det, ov0, ov1, ov2);
-            float p10u = eval(1.0f, 0.0f, bu0, bv0, dv2, du2, du1, dv1, det, ou0, ou1, ou2);
-            float p10v = eval(1.0f, 0.0f, bu0, bv0, dv2, du2, du1, dv1, det, ov0, ov1, ov2);
-            float p01u = eval(0.0f, 1.0f, bu0, bv0, dv2, du2, du1, dv1, det, ou0, ou1, ou2);
-            float p01v = eval(0.0f, 1.0f, bu0, bv0, dv2, du2, du1, dv1, det, ov0, ov1, ov2);
-            return new OverlayMapping(
-                    Math.round(p00u * SCALE), Math.round(p00v * SCALE),
-                    Math.round(p10u * SCALE), Math.round(p10v * SCALE),
-                    Math.round(p01u * SCALE), Math.round(p01v * SCALE));
-        }
-
-        private static float eval(
-                float u, float v, float bu0, float bv0,
-                float dv2, float du2, float du1, float dv1, float det,
-                float o0, float o1, float o2) {
-            float b1 = ((u - bu0) * dv2 - (v - bv0) * du2) / det;
-            float b2 = (du1 * (v - bv0) - dv1 * (u - bu0)) / det;
-            float b0 = 1.0f - b1 - b2;
-            return b0 * o0 + b1 * o1 + b2 * o2;
-        }
-
-        float mapU(float u, float v) {
-            float raw = (c00u + u * (c10u - c00u) + v * (c01u - c00u)) / (float) SCALE;
-            return Math.clamp(raw, 0.0f, 1.0f);
-        }
-
-        float mapV(float u, float v) {
-            float raw = (c00v + u * (c10v - c00v) + v * (c01v - c00v)) / (float) SCALE;
-            return Math.clamp(raw, 0.0f, 1.0f);
-        }
-    }
-
-    private record Rect(int x0, int y0, int x1, int y1) {
     }
 
     private record SolidMaterialKey(RenderLayer layer, int rgb, int alphaMilli) {
@@ -703,7 +620,7 @@ public final class WavefrontObjExporter implements SceneExporter {
             int bx0, int by0, int bx1, int by1, int baseRgb,
             boolean hasOverlay,
             int ox0, int oy0, int ox1, int oy1, int overlayRgb,
-            OverlayMapping mapping) {
+            ExportTileCompositor.OverlayMapping mapping) {
     }
 
     private record ExportTile(int x, int y, int width, int height) {
@@ -751,26 +668,13 @@ public final class WavefrontObjExporter implements SceneExporter {
                 throw new IOException("Export texture atlas exceeded maximum height " + EXPORT_ATLAS_MAX_HEIGHT);
             }
 
-            int[] baked = new int[w * h];
-            for (int dy = 0; dy < h; dy++) {
-                float v = (dy + 0.5f) / h;
-                int sy = key.by0 + Math.min(bh - 1, (int) (v * bh));
-                for (int dx = 0; dx < w; dx++) {
-                    float u = (dx + 0.5f) / w;
-                    int sx = key.bx0 + Math.min(bw - 1, (int) (u * bw));
-                    int base = multiplyRgb(sourcePixels[sy * sourceW + sx], key.baseRgb);
-                    if (key.hasOverlay) {
-                        float ou = key.mapping.mapU(u, v);
-                        float ov = key.mapping.mapV(u, v);
-                        int ox = key.ox0 + Math.min(ow - 1, (int) (ou * ow));
-                        int oy = key.oy0 + Math.min(oh - 1, (int) (ov * oh));
-                        int top = multiplyRgb(sourcePixels[oy * sourceW + ox], key.overlayRgb);
-                        baked[dy * w + dx] = compositeSourceOver(base, top);
-                    } else {
-                        baked[dy * w + dx] = base;
-                    }
-                }
-            }
+            int[] baked = ExportTileCompositor.renderBakedPixels(
+                    sourcePixels,
+                    sourceW,
+                    key.bx0, key.by0, key.bx1, key.by1, key.baseRgb,
+                    key.hasOverlay,
+                    key.ox0, key.oy0, key.ox1, key.oy1, key.overlayRgb,
+                    key.mapping);
 
             ensureRows(cursorY + h + 2);
             for (int py = -1; py <= h; py++) {

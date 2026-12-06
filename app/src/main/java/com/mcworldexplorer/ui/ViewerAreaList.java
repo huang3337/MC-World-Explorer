@@ -25,6 +25,7 @@ public final class ViewerAreaList extends VBox {
     private final Button clear = new Button("清空");
     private Runnable onClear = () -> {};
     private Consumer<ViewerCachedArea> onOpen = ignored -> {};
+    private Consumer<ViewerCachedArea> onExport = ignored -> {};
     private Consumer<ViewerCachedArea> onRemove = ignored -> {};
 
     public ViewerAreaList(Runnable onClose) {
@@ -77,6 +78,10 @@ public final class ViewerAreaList extends VBox {
         onOpen = java.util.Objects.requireNonNull(action);
     }
 
+    public void setOnExport(Consumer<ViewerCachedArea> action) {
+        onExport = java.util.Objects.requireNonNull(action);
+    }
+
     public void setOnRemove(Consumer<ViewerCachedArea> action) {
         onRemove = java.util.Objects.requireNonNull(action);
     }
@@ -85,16 +90,18 @@ public final class ViewerAreaList extends VBox {
         onClear = java.util.Objects.requireNonNull(action);
     }
 
-    public void setAreas(List<ViewerCachedArea> areas, ViewerPerformanceProfile profile, boolean running) {
-        clear.setDisable(running || areas.isEmpty());
+    public void setAreas(List<ViewerCachedArea> areas, ViewerPerformanceProfile profile, boolean busy) {
+        List<ViewerCachedArea> safeAreas = areas == null ? List.of() : areas;
+        ViewerPerformanceProfile safeProfile = profile == null ? ViewerPerformanceProfile.BASIC : profile;
+        clear.setDisable(busy || safeAreas.isEmpty());
         cards.getChildren().clear();
-        if (areas.isEmpty()) {
+        if (safeAreas.isEmpty()) {
             Label empty = new Label("生成三维预览后，可在这里重新打开当前世界、当前维度的区域。");
             empty.setWrapText(true);
             empty.getStyleClass().add("muted-text");
             cards.getChildren().add(empty);
         }
-        for (ViewerCachedArea area : areas) {
+        for (ViewerCachedArea area : safeAreas) {
             var target = area.key().target();
             Label title = new Label(target.width() + " × " + target.depth() + " 区块");
             title.getStyleClass().add("section-title");
@@ -131,9 +138,19 @@ public final class ViewerAreaList extends VBox {
             Button open = new Button("重新打开");
             open.getStyleClass().add("viewer-area-open");
             open.setMaxWidth(Double.MAX_VALUE);
-            boolean allowed = profile.allows(target);
-            open.setDisable(running || !allowed);
+            HBox.setHgrow(open, Priority.ALWAYS);
+            boolean allowed = safeProfile.allows(target);
+            open.setDisable(busy || !allowed);
             open.setOnAction(event -> onOpen.accept(area));
+
+            Button export = new Button("导出…");
+            export.getStyleClass().add("viewer-area-export");
+            export.setDisable(busy);
+            export.setTooltip(new Tooltip("将此区域导出为 3D 模型（.glb / .gltf / .obj）"));
+            export.setOnAction(event -> onExport.accept(area));
+
+            HBox actions = new HBox(6, open, export);
+            actions.setAlignment(Pos.CENTER_LEFT);
             VBox card = new VBox(8, overview);
             overview.setPadding(new javafx.geometry.Insets(0, 22, 0, 0));
             if (area.failedChunks() > 0) {
@@ -150,20 +167,20 @@ public final class ViewerAreaList extends VBox {
             Button remove = new Button("×");
             remove.setAccessibleText("删除此已加载区域");
             remove.getStyleClass().add("viewer-area-remove");
-            remove.setDisable(running);
+            remove.setDisable(busy);
             remove.setTooltip(new Tooltip("删除该条目及对应的三维内存缓存，不修改存档；已打开的窗口可继续查看。"));
             remove.setOnAction(event -> onRemove.accept(area));
-            card.getChildren().add(open);
+            card.getChildren().add(actions);
             StackPane wrapper = new StackPane(card, remove);
             wrapper.getStyleClass().add("viewer-area-card");
             StackPane.setAlignment(remove, Pos.TOP_RIGHT);
             cards.getChildren().add(wrapper);
         }
         // Explicit preferred height avoids a layout cycle with the overlay's maximum height.
-        int cardHeight = areas.stream().mapToInt(area -> 130 + (area.failedChunks() > 0 ? 20 : 0)
-                + (profile.allows(area.key().target()) ? 0 : 28)).sum();
-        setPrefHeight(areas.isEmpty() ? 210 : 140 + cardHeight);
-        footer.setText("本次会话 · 最近 " + profile.maxCachedScenes()
+        int cardHeight = safeAreas.stream().mapToInt(area -> 130 + (area.failedChunks() > 0 ? 20 : 0)
+                + (safeProfile.allows(area.key().target()) ? 0 : 28)).sum();
+        setPrefHeight(safeAreas.isEmpty() ? 210 : 140 + cardHeight);
+        footer.setText("本次会话 · 最近 " + safeProfile.maxCachedScenes()
                 + " 个区域\n容量不足时替换，退出程序清空。");
     }
 }

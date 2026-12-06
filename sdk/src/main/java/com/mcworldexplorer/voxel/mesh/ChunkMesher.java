@@ -7,6 +7,7 @@ import com.mcworldexplorer.voxel.resource.ModelOcclusion;
 import com.mcworldexplorer.voxel.data.BlockState;
 import com.mcworldexplorer.voxel.data.SavedFluid;
 import com.mcworldexplorer.voxel.data.ChunkCoordinate;
+import com.mcworldexplorer.voxel.data.ChunkRectangle;
 import com.mcworldexplorer.voxel.data.ChunkSection;
 import com.mcworldexplorer.voxel.data.VoxelChunk;
 import com.mcworldexplorer.voxel.io.CancellationSignal;
@@ -19,13 +20,49 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public final class ChunkMesher {
     private final BlockTextureSet textures;
-    public ChunkMesher() { this(null); }
     private final VoxelTargetIndex.Budget targetBudget;
-    public ChunkMesher(BlockTextureSet textures) { this(textures,new VoxelTargetIndex.Budget()); }
-    ChunkMesher(BlockTextureSet textures, VoxelTargetIndex.Budget targetBudget) { this.textures = textures; this.targetBudget = targetBudget; }
+    private final MeshBuildOptions buildOptions;
+    private final boolean enhancedMaterials;
+
+    public ChunkMesher() {
+        this(null, MeshBuildOptions.defaults(), false);
+    }
+
+    public ChunkMesher(BlockTextureSet textures) {
+        this(textures, new VoxelTargetIndex.Budget(), MeshBuildOptions.defaults(), false);
+    }
+
+    public ChunkMesher(BlockTextureSet textures, MeshBuildOptions buildOptions) {
+        this(textures, new VoxelTargetIndex.Budget(), buildOptions, false);
+    }
+
+    public ChunkMesher(BlockTextureSet textures, MeshBuildOptions buildOptions, boolean enhancedMaterials) {
+        this(textures, new VoxelTargetIndex.Budget(), buildOptions, enhancedMaterials);
+    }
+
+    ChunkMesher(BlockTextureSet textures, VoxelTargetIndex.Budget targetBudget) {
+        this(textures, targetBudget, MeshBuildOptions.defaults(), false);
+    }
+
+    ChunkMesher(BlockTextureSet textures, VoxelTargetIndex.Budget targetBudget, MeshBuildOptions buildOptions) {
+        this(textures, targetBudget, buildOptions, false);
+    }
+
+    ChunkMesher(
+            BlockTextureSet textures,
+            VoxelTargetIndex.Budget targetBudget,
+            MeshBuildOptions buildOptions,
+            boolean enhancedMaterials) {
+        this.textures = textures;
+        this.targetBudget = Objects.requireNonNull(targetBudget, "targetBudget");
+        this.buildOptions = Objects.requireNonNull(buildOptions, "buildOptions");
+        this.enhancedMaterials = enhancedMaterials;
+    }
+
     public ChunkMeshSnapshot build(
             VoxelAreaLoadResult area,
             ChunkCoordinate target,
@@ -41,8 +78,25 @@ public final class ChunkMesher {
             throw new IllegalArgumentException("target chunk is not available: " + targetResult.status());
         }
 
+        long originX = Math.multiplyExact((long) target.x(), 16L);
+        long originZ = Math.multiplyExact((long) target.z(), 16L);
+        if (!buildOptions.intersectsChunk(target.x(), target.z())) {
+            return new ChunkMeshSnapshot(
+                    target,
+                    originX,
+                    originZ,
+                    List.of(),
+                    new MeshBounds(0, 0, 0, 0, 0, 0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    List.of(),
+                    new VoxelTargetIndex.Builder(targetBudget).build());
+        }
+
         VoxelChunk chunk = targetResult.chunk();
-        var neighborhood = new BlockNeighborhood(area).cursor();
+        var neighborhood = new BlockNeighborhood(area, buildOptions).cursor();
         Map<MaterialKey, BatchBuilder> builders = new HashMap<>();
         Map<Object, WarningAccumulator> warnings = new LinkedHashMap<>();
         BoundsBuilder bounds = new BoundsBuilder();
@@ -51,8 +105,8 @@ public final class ChunkMesher {
         Map<BlockState,List<ModelOcclusion.Box>> occlusion = new HashMap<>();
         Map<BlockState,Boolean> solids=new HashMap<>();
         java.util.function.Predicate<BlockState> solid=s->solids.computeIfAbsent(s,key->{
-            var surfaces=textures.surfaces(key);
-            if(surfaces==null)return BlockClassifier.classify(key).kind()==BlockRenderClass.Kind.OPAQUE;
+            var surfaces = textures == null ? null : textures.surfaces(key);
+            if(surfaces==null)return BlockClassifier.classify(key, buildOptions.solidLeaves()).kind()==BlockRenderClass.Kind.OPAQUE;
             return ModelOcclusion.solidEnvelope(surfaces);
         });
         java.util.function.Predicate<BlockState> blocksFlow=textures!=null && textures.fluidBarriers().isPresent()
@@ -61,11 +115,12 @@ public final class ChunkMesher {
         var ownCulled=new java.util.IdentityHashMap<BlockTextureSet.Surface,Boolean>();
         var neighborCulled=new java.util.IdentityHashMap<BlockTextureSet.Surface,java.util.IdentityHashMap<List<ModelOcclusion.Box>,Boolean>>();
         int cachedCoverage=0;
-        long originX = Math.multiplyExact((long) target.x(), 16L);
-        long originZ = Math.multiplyExact((long) target.z(), 16L);
 
         for (ChunkSection section : chunk.sections()) {
             int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
+            if (!buildOptions.intersectsSection(target.x(), sectionBaseY, Math.addExact(sectionBaseY, 15), target.z())) {
+                continue;
+            }
             Map<String, BlockRenderClass> classifications = new HashMap<>();
             Map<BlockState, List<BlockTextureSet.Surface>> sectionTextures = new HashMap<>();
             Map<BlockState, String> sectionFallbacks = new HashMap<>();
@@ -75,13 +130,25 @@ public final class ChunkMesher {
                     throw new java.util.concurrent.CancellationException("mesh generation cancelled");
                 }
                 int y = Math.addExact(sectionBaseY, localY);
+                if (!buildOptions.includesY(y)) {
+                    continue;
+                }
                 for (int localZ = 0; localZ < 16; localZ++) {
+                    long worldZ = originZ + localZ;
+                    if (!buildOptions.includesZ(worldZ)) {
+                        continue;
+                    }
                     for (int localX = 0; localX < 16; localX++) {
+                        long worldX = originX + localX;
+                        if (!buildOptions.includesBlock(worldX, y, worldZ)) {
+                            continue;
+                        }
                         BlockState state = section.blockState(localX, localY, localZ);
+                        if (buildOptions.isExcluded(state)) continue;
                         BlockState originalState = state;
                         var classification=classifications.get(state.name());
                         if (classification==null) {
-                            classification=BlockClassifier.classify(state);
+                            classification=BlockClassifier.classify(state, buildOptions.solidLeaves());
                             classifications.put(state.name(),classification);
                         }
                         if (classification.isAir()) continue;
@@ -113,20 +180,31 @@ public final class ChunkMesher {
                                 return warnings.computeIfAbsent(new DiagnosticWarningKey(code,diagnostic),key->new WarningAccumulator(code,target,detail,diagnostic));
                             }).toList()).forEach(WarningAccumulator::increment);
                         }
-                        long worldX = originX + localX;
-                        long worldZ = originZ + localZ;
                         if(texturedFaces!=null) {
                             List<ModelOcclusion.Box> own=occlusion.computeIfAbsent(state,ignored->ModelOcclusion.boxes(texturedFaces));
                             BatchBuilder primary=null;
                             FluidGeometry fluidGeometry=null;
                             for(var originalSurface:texturedFaces) {
                                 var surface=originalSurface;
-                                var layerBuilders=texturedBuilders[surface.layer().ordinal()];
-                                int shade=surface.shade()?1:0;
-                                var builder=layerBuilders[shade];
-                                if(builder==null){
-                                    var key=new MaterialKey(surface.layer(),0xFFFFFF,1,true,surface.shade());
-                                    layerBuilders[shade]=builder=builders.computeIfAbsent(key,BatchBuilder::new);
+                                BatchBuilder builder;
+                                if (!enhancedMaterials) {
+                                    var layerBuilders = texturedBuilders[surface.layer().ordinal()];
+                                    int shade = surface.shade() ? 1 : 0;
+                                    builder = layerBuilders[shade];
+                                    if (builder == null) {
+                                        var key = new MaterialKey(
+                                                surface.layer(), 0xFFFFFF, 1, true, surface.shade(),
+                                                0, 0, 1000);
+                                        layerBuilders[shade] = builder = builders.computeIfAbsent(key, BatchBuilder::new);
+                                    }
+                                } else {
+                                    BlockMaterialClassifier.MaterialProps props =
+                                            BlockMaterialClassifier.classifySurface(
+                                                    originalState, surface.fluid(), surface.emission());
+                                    var key = new MaterialKey(
+                                            surface.layer(), 0xFFFFFF, 1, true, true,
+                                            props.emissionLevel(), props.metallicMilli(), props.roughnessMilli());
+                                    builder = builders.computeIfAbsent(key, BatchBuilder::new);
                                 }
                                 if(primary==null){primary=builder;builder.addBlock();}
                                 if(!surface.fluid() && !own.isEmpty() && ownCulled.computeIfAbsent(originalSurface,
@@ -134,10 +212,15 @@ public final class ChunkMesher {
                                 Direction cull=surface.cullFace();
                                 if(cull!=null) {
                                     Face side=Face.valueOf(cull.name());
-                                    var neighbor=neighborhood.query(worldX+side.deltaX,Math.addExact(y,side.deltaY),worldZ+side.deltaZ);
+                                    long nx = worldX + side.deltaX;
+                                    int ny = Math.addExact(y, side.deltaY);
+                                    long nz = worldZ + side.deltaZ;
+                                    boolean outsideTarget = buildOptions.capSelectionBoundaries()
+                                            && isOutsideSelection(area.target(), nx, ny, nz, buildOptions);
+                                    var neighbor = outsideTarget ? null : neighborhood.query(nx, ny, nz);
                                     if(surface.fluid()) {
                                         var family=SavedFluid.of(originalState);
-                                        if(family!=SavedFluid.NONE && family==SavedFluid.of(neighbor.state()))continue;
+                                        if(!outsideTarget && family!=SavedFluid.NONE && family==SavedFluid.of(neighbor.state()))continue;
                                         if(cull!=Direction.DOWN){
                                             if(fluidGeometry==null)fluidGeometry=new FluidGeometry(originalState,
                                                     (dx,dy,dz)->neighborhood.query(worldX+dx,Math.addExact(y,dy),worldZ+dz).state(),
@@ -146,20 +229,22 @@ public final class ChunkMesher {
                                         }
                                         if(ModelOcclusion.covers(surface,own,0,0,0))continue;
                                     }
-                                    var neighborState=textures.renderState(neighbor.state(),worldX+side.deltaX,Math.addExact(y,side.deltaY),worldZ+side.deltaZ);
-                                    var neighborFaces=textures.surfaces(neighborState);
-                                    var boxes=occlusion.computeIfAbsent(neighborState,ignored->ModelOcclusion.boxes(neighborFaces));
-                                    if(!boxes.isEmpty()){
-                                        if(surface.fluid()){
-                                            if(ModelOcclusion.covers(surface,boxes,side.deltaX,side.deltaY,side.deltaZ))continue;
-                                        }else{
-                                            var byShape=neighborCulled.computeIfAbsent(surface,ignored->new java.util.IdentityHashMap<>());
-                                            Boolean covered=byShape.get(boxes);
-                                            if(covered==null){
-                                                covered=ModelOcclusion.covers(surface,boxes,side.deltaX,side.deltaY,side.deltaZ);
-                                                if(cachedCoverage<4096){byShape.put(boxes,covered);cachedCoverage++;}
+                                    if (!outsideTarget) {
+                                        var neighborState=textures.renderState(neighbor.state(),nx,ny,nz);
+                                        var neighborFaces=textures.surfaces(neighborState);
+                                        var boxes=occlusion.computeIfAbsent(neighborState,ignored->ModelOcclusion.boxes(neighborFaces));
+                                        if(!boxes.isEmpty()){
+                                            if(surface.fluid()){
+                                                if(ModelOcclusion.covers(surface,boxes,side.deltaX,side.deltaY,side.deltaZ))continue;
+                                            }else{
+                                                var byShape=neighborCulled.computeIfAbsent(surface,ignored->new java.util.IdentityHashMap<>());
+                                                Boolean covered=byShape.get(boxes);
+                                                if(covered==null){
+                                                    covered=ModelOcclusion.covers(surface,boxes,side.deltaX,side.deltaY,side.deltaZ);
+                                                    if(cachedCoverage<4096){byShape.put(boxes,covered);cachedCoverage++;}
+                                                }
+                                                if(covered)continue;
                                             }
-                                            if(covered)continue;
                                         }
                                     }
                                 }
@@ -168,32 +253,61 @@ public final class ChunkMesher {
                                 builder.addTexturedFace(surface, localX, y, localZ, faceRgb, overlayRgb);
                                 bounds.include(surface, localX, y, localZ);
                             }
-                            if(primary==null)builders.computeIfAbsent(new MaterialKey(RenderLayer.OPAQUE,0xFFFFFF,1,true,true),BatchBuilder::new).addBlock();
+                            if(primary==null){
+                                BlockMaterialClassifier.MaterialProps fallbackProps = enhancedMaterials
+                                        ? BlockMaterialClassifier.classify(originalState, 0)
+                                        : BlockMaterialClassifier.MaterialProps.STANDARD;
+                                builders.computeIfAbsent(
+                                        new MaterialKey(
+                                                RenderLayer.OPAQUE, 0xFFFFFF, 1, true, true,
+                                                fallbackProps.emissionLevel(),
+                                                fallbackProps.metallicMilli(),
+                                                fallbackProps.roughnessMilli()),
+                                        BatchBuilder::new).addBlock();
+                            }
                             continue;
                         }
-                        MaterialKey key = new MaterialKey(classification.layer(),classification.rgb(),classification.alpha(),false,true);
+                        BlockMaterialClassifier.MaterialProps solidProps = enhancedMaterials
+                                ? BlockMaterialClassifier.classify(originalState, 0)
+                                : BlockMaterialClassifier.MaterialProps.STANDARD;
+                        MaterialKey key = new MaterialKey(
+                                classification.layer(),
+                                classification.rgb(),
+                                classification.alpha(),
+                                false,
+                                true,
+                                solidProps.emissionLevel(),
+                                solidProps.metallicMilli(),
+                                solidProps.roughnessMilli());
                         BatchBuilder builder=builders.computeIfAbsent(key,BatchBuilder::new);
                         builder.addBlock();
                         for (Face face : Face.values()) {
-                            BlockNeighborhood.Query neighbor = neighborhood.query(
-                                    worldX + face.deltaX,
-                                    Math.addExact(y, face.deltaY),
-                                    worldZ + face.deltaZ);
-                            if (neighbor.unavailableFailure()) {
-                                String warningKey = "neighbor:" + neighbor.sourceCoordinate();
-                                warnings.computeIfAbsent(
-                                        warningKey,
-                                        ignored -> new WarningAccumulator(
-                                                MeshWarning.Code.NEIGHBOR_UNAVAILABLE,
-                                                neighbor.sourceCoordinate(),
-                                                neighbor.sourceStatus() + ": " + neighbor.detail()))
-                                        .increment();
-                            }
-                            boolean visible=visibleFace(state,classification,neighbor);
-                            BlockState neighborState=textures==null?neighbor.state():textures.renderState(neighbor.state(),worldX+face.deltaX,Math.addExact(y,face.deltaY),worldZ+face.deltaZ);
-                            if(textures!=null&&textures.surfaces(neighborState)!=null) {
-                                var boxes=occlusion.computeIfAbsent(neighborState,ignored->ModelOcclusion.boxes(textures.surfaces(neighborState)));
-                                visible=!ModelOcclusion.covers(face.surface(),boxes,face.deltaX,face.deltaY,face.deltaZ);
+                            long nx = worldX + face.deltaX;
+                            int ny = Math.addExact(y, face.deltaY);
+                            long nz = worldZ + face.deltaZ;
+                            boolean outsideTarget = buildOptions.capSelectionBoundaries()
+                                    && isOutsideSelection(area.target(), nx, ny, nz, buildOptions);
+                            boolean visible;
+                            if (outsideTarget) {
+                                visible = true;
+                            } else {
+                                BlockNeighborhood.Query neighbor = neighborhood.query(nx, ny, nz);
+                                if (neighbor.unavailableFailure()) {
+                                    String warningKey = "neighbor:" + neighbor.sourceCoordinate();
+                                    warnings.computeIfAbsent(
+                                            warningKey,
+                                            ignored -> new WarningAccumulator(
+                                                    MeshWarning.Code.NEIGHBOR_UNAVAILABLE,
+                                                    neighbor.sourceCoordinate(),
+                                                    neighbor.sourceStatus() + ": " + neighbor.detail()))
+                                            .increment();
+                                }
+                                visible = visibleFace(state, classification, neighbor, buildOptions.solidLeaves());
+                                BlockState neighborState = textures == null ? neighbor.state() : textures.renderState(neighbor.state(), nx, ny, nz);
+                                if (textures != null && textures.surfaces(neighborState) != null) {
+                                    var boxes = occlusion.computeIfAbsent(neighborState, ignored -> ModelOcclusion.boxes(textures.surfaces(neighborState)));
+                                    visible = !ModelOcclusion.covers(face.surface(), boxes, face.deltaX, face.deltaY, face.deltaZ);
+                                }
                             }
                             if (visible) {
                                 builder.addFace(face, localX, y, localZ);
@@ -225,15 +339,32 @@ public final class ChunkMesher {
                 warnings.values().stream().map(WarningAccumulator::build).toList(), targets.build());
     }
 
+    private static boolean isOutsideSelection(
+            ChunkRectangle target,
+            long worldX,
+            int y,
+            long worldZ,
+            MeshBuildOptions options) {
+        return isOutsideTarget(target, worldX, worldZ) || !options.includesBlock(worldX, y, worldZ);
+    }
+
+    private static boolean isOutsideTarget(ChunkRectangle target, long worldX, long worldZ) {
+        int chunkX = Math.toIntExact(Math.floorDiv(worldX, 16L));
+        int chunkZ = Math.toIntExact(Math.floorDiv(worldZ, 16L));
+        return chunkX < target.minX() || chunkX > target.maxX()
+                || chunkZ < target.minZ() || chunkZ > target.maxZ();
+    }
+
     private static boolean visibleFace(
             BlockState currentState,
             BlockRenderClass current,
-            BlockNeighborhood.Query neighborQuery) {
+            BlockNeighborhood.Query neighborQuery,
+            boolean solidLeaves) {
         if (neighborQuery.unavailableFailure()) {
             return true;
         }
         BlockState neighborState = neighborQuery.state();
-        BlockRenderClass neighbor = BlockClassifier.classify(neighborState);
+        BlockRenderClass neighbor = BlockClassifier.classify(neighborState, solidLeaves);
         if (current.isFluid()) {
             return neighbor.isAir();
         }
@@ -294,7 +425,15 @@ public final class ChunkMesher {
         }
     }
 
-    private record MaterialKey(RenderLayer layer, int rgb, float alpha, boolean textured, boolean shaded) {
+    private record MaterialKey(
+            RenderLayer layer,
+            int rgb,
+            float alpha,
+            boolean textured,
+            boolean shaded,
+            int emissionLevel,
+            int metallicMilli,
+            int roughnessMilli) {
     }
 
     private static final class BatchBuilder {
@@ -384,7 +523,10 @@ public final class ChunkMesher {
                     material.shaded(),
                     vertexRgb == null ? new int[0] : vertexRgb.toArray(),
                     overlayUv == null ? new float[0] : overlayUv.toArray(),
-                    overlayRgb == null ? new int[0] : overlayRgb.toArray());
+                    overlayRgb == null ? new int[0] : overlayRgb.toArray(),
+                    material.emissionLevel(),
+                    material.metallicMilli() / 1000.0f,
+                    material.roughnessMilli() / 1000.0f);
         }
     }
 

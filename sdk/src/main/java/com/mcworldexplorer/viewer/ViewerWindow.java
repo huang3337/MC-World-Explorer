@@ -6,6 +6,12 @@ public interface ViewerWindow extends AutoCloseable {
     /** Release the displayed scene without closing the reusable window owner. */
     default void clear() { }
 
+    default void setRelocateListener(ViewerRelocateListener listener) { }
+
+    default void updateRelocateStatus(boolean loading, String statusText) { }
+
+    default void updateProfile(ViewerPerformanceProfile profile) { }
+
     @Override
     void close();
 

@@ -10,7 +10,19 @@ public enum ExportGranularity {
     MERGED_SURFACE,
 
     /**
-     * Emits addressable per-block state prototypes and block instances (reserved for 0.9.0 exporters).
+     * Groups neighbor-culled visible surfaces by canonical block ID ({@code <namespace>:<path>})
+     * into per-type merged mesh nodes.
+     */
+    PER_BLOCK_TYPE,
+
+    /**
+     * Emits each non-air block as an individual glTF node sharing deduplicated full-block prototype
+     * meshes under per-block-type parent groups.
+     */
+    PER_BLOCK_NODES,
+
+    /**
+     * Emits addressable per-block state prototypes and block instances via {@code EXT_mesh_gpu_instancing}.
      */
     PER_BLOCK_INSTANCED
 }

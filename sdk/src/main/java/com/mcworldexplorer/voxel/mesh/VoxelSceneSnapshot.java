@@ -16,7 +16,16 @@ public record VoxelSceneSnapshot(
         int vertexCount,
         int indexCount,
         List<MeshWarning> warnings,
-        Optional<TextureAtlas> atlas, java.util.Set<String> confirmedModIds) {
+        Optional<TextureAtlas> atlas,
+        java.util.Set<String> confirmedModIds,
+        MeshBuildOptions buildOptions) {
+    public VoxelSceneSnapshot(long anchorWorldX, long anchorWorldZ, List<ChunkMeshSnapshot> chunks,
+                              MeshBounds bounds, int blockCount, int faceCount, int vertexCount,
+                              int indexCount, List<MeshWarning> warnings, Optional<TextureAtlas> atlas,
+                              java.util.Set<String> confirmedModIds) {
+        this(anchorWorldX, anchorWorldZ, chunks, bounds, blockCount, faceCount, vertexCount, indexCount,
+                warnings, atlas, confirmedModIds, MeshBuildOptions.defaults());
+    }
     public VoxelSceneSnapshot(long anchorWorldX, long anchorWorldZ, List<ChunkMeshSnapshot> chunks,
                               MeshBounds bounds, int blockCount, int faceCount, int vertexCount,
                               int indexCount, List<MeshWarning> warnings, Optional<TextureAtlas> atlas) {
@@ -30,6 +39,7 @@ public record VoxelSceneSnapshot(
     public VoxelSceneSnapshot {
         Objects.requireNonNull(bounds, "bounds");
         Objects.requireNonNull(atlas, "atlas");
+        Objects.requireNonNull(buildOptions, "buildOptions");
         confirmedModIds = java.util.Set.copyOf(confirmedModIds);
         if (atlas.isEmpty() && chunks.stream().flatMap(c -> c.batches().stream()).anyMatch(MeshBatch::textured))
             throw new IllegalArgumentException("textured scene requires an atlas");

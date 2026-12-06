@@ -2,10 +2,7 @@ package com.mcworldexplorer.sdk;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.mcworldexplorer.voxel.data.ChunkCoordinate;
-import com.mcworldexplorer.voxel.mesh.ChunkMeshSnapshot;
 import com.mcworldexplorer.voxel.mesh.MeshBounds;
-import com.mcworldexplorer.voxel.mesh.MeshWarning;
 import com.mcworldexplorer.voxel.mesh.VoxelSceneSnapshot;
 
 import java.io.BufferedWriter;
@@ -18,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeMap;
 
 /**
  * Package-private writer for optional {@code *.export.json} sidecar metadata files ({@code schemaVersion = 1}).
@@ -40,20 +36,46 @@ final class ExportMetadataWriter {
     record OriginOffset(double x, double y, double z) {
     }
 
+    record InstancedStats(int prototypeCount, long instanceCount, Integer groupCount) {
+        InstancedStats(int prototypeCount, long instanceCount) {
+            this(prototypeCount, instanceCount, null);
+        }
+    }
+
     private ExportMetadataWriter() {
     }
 
     static OriginOffset computeOriginOffset(VoxelSceneSnapshot scene, ExportOriginMode originMode) {
-        Objects.requireNonNull(scene, "scene");
+        return computeOriginOffset(ExportSceneSummary.fromSnapshot(scene), originMode);
+    }
+
+    static OriginOffset computeOriginOffset(ExportSceneSummary summary, ExportOriginMode originMode) {
+        return computeOriginOffset(summary, originMode, null);
+    }
+
+    static OriginOffset computeOriginOffset(
+            ExportSceneSummary summary,
+            ExportOriginMode originMode,
+            ExportGranularity granularity) {
+        Objects.requireNonNull(summary, "summary");
         Objects.requireNonNull(originMode, "originMode");
         return switch (originMode) {
-            case ANCHOR -> new OriginOffset(-scene.anchorWorldX(), 0.0, -scene.anchorWorldZ());
+            case ANCHOR -> new OriginOffset(-summary.anchorWorldX(), 0.0, -summary.anchorWorldZ());
             case CENTERED -> {
-                MeshBounds bounds = scene.bounds();
+                MeshBounds bounds = summary.bounds();
+                if (granularity == ExportGranularity.PER_BLOCK_NODES) {
+                    long snapCenterX = Double.isFinite(bounds.centerX()) ? Math.round(bounds.centerX()) : 0L;
+                    long snapMinY = Double.isFinite(bounds.minY()) ? (long) Math.floor(bounds.minY()) : 0L;
+                    long snapCenterZ = Double.isFinite(bounds.centerZ()) ? Math.round(bounds.centerZ()) : 0L;
+                    yield new OriginOffset(
+                            -(double) (summary.anchorWorldX() + snapCenterX),
+                            -(double) snapMinY,
+                            -(double) (summary.anchorWorldZ() + snapCenterZ));
+                }
                 yield new OriginOffset(
-                        -(scene.anchorWorldX() + bounds.centerX()),
+                        -(summary.anchorWorldX() + bounds.centerX()),
                         -bounds.minY(),
-                        -(scene.anchorWorldZ() + bounds.centerZ()));
+                        -(summary.anchorWorldZ() + bounds.centerZ()));
             }
             case WORLD -> new OriginOffset(0.0, 0.0, 0.0);
         };
@@ -61,6 +83,7 @@ final class ExportMetadataWriter {
 
     static void write(
             Path stagedMetadataFile,
+            Path outputDirectory,
             SceneExportFormat format,
             VoxelSceneSnapshot scene,
             SceneExportOptions options,
@@ -72,9 +95,74 @@ final class ExportMetadataWriter {
             int materialCount,
             boolean textured,
             WorldContext worldContext) throws IOException {
+        write(
+                stagedMetadataFile,
+                outputDirectory,
+                format,
+                ExportSceneSummary.fromSnapshot(scene),
+                options,
+                originOffset,
+                primaryFile,
+                auxiliaryFiles,
+                vertexCount,
+                faceCount,
+                materialCount,
+                textured,
+                worldContext);
+    }
+
+    static void write(
+            Path stagedMetadataFile,
+            Path outputDirectory,
+            SceneExportFormat format,
+            ExportSceneSummary summary,
+            SceneExportOptions options,
+            OriginOffset originOffset,
+            Path primaryFile,
+            List<Path> auxiliaryFiles,
+            int vertexCount,
+            int faceCount,
+            int materialCount,
+            boolean textured,
+            WorldContext worldContext) throws IOException {
+        write(
+                stagedMetadataFile,
+                outputDirectory,
+                format,
+                summary,
+                options,
+                originOffset,
+                primaryFile,
+                auxiliaryFiles,
+                vertexCount,
+                faceCount,
+                materialCount,
+                textured,
+                worldContext,
+                null,
+                0);
+    }
+
+    static void write(
+            Path stagedMetadataFile,
+            Path outputDirectory,
+            SceneExportFormat format,
+            ExportSceneSummary summary,
+            SceneExportOptions options,
+            OriginOffset originOffset,
+            Path primaryFile,
+            List<Path> auxiliaryFiles,
+            int vertexCount,
+            int faceCount,
+            int materialCount,
+            boolean textured,
+            WorldContext worldContext,
+            InstancedStats instancedStats,
+            int emissiveMaterialCount) throws IOException {
         Objects.requireNonNull(stagedMetadataFile, "stagedMetadataFile");
+        Objects.requireNonNull(outputDirectory, "outputDirectory");
         Objects.requireNonNull(format, "format");
-        Objects.requireNonNull(scene, "scene");
+        Objects.requireNonNull(summary, "summary");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(originOffset, "originOffset");
         Objects.requireNonNull(primaryFile, "primaryFile");
@@ -99,12 +187,12 @@ final class ExportMetadataWriter {
             root.put("world", world);
         }
 
-        root.put("selection", buildSelection(scene));
-        root.put("coordinateSystem", buildCoordinateSystem(scene, options.originMode(), originOffset));
+        root.put("selection", buildSelection(summary));
+        root.put("coordinateSystem", buildCoordinateSystem(summary, options.originMode(), options.granularity(), originOffset));
         root.put("options", buildOptions(options));
-        root.put("statistics", buildStatistics(scene, vertexCount, faceCount, materialCount, textured));
-        root.put("files", buildFiles(primaryFile, auxiliaryFiles));
-        root.put("warningsSummary", buildWarningsSummary(scene.warnings()));
+        root.put("statistics", buildStatistics(summary, options, vertexCount, faceCount, materialCount, textured, instancedStats, emissiveMaterialCount));
+        root.put("files", buildFiles(outputDirectory, primaryFile, auxiliaryFiles));
+        root.put("warningsSummary", summary.warningsSummary());
 
         try (BufferedWriter writer = Files.newBufferedWriter(stagedMetadataFile, StandardCharsets.UTF_8)) {
             GSON.toJson(root, writer);
@@ -112,35 +200,24 @@ final class ExportMetadataWriter {
         }
     }
 
-    private static Map<String, Object> buildSelection(VoxelSceneSnapshot scene) {
+    private static Map<String, Object> buildSelection(ExportSceneSummary summary) {
         Map<String, Object> selection = new LinkedHashMap<>();
-        selection.put("anchorWorldX", scene.anchorWorldX());
-        selection.put("anchorWorldZ", scene.anchorWorldZ());
-        List<ChunkMeshSnapshot> chunks = scene.chunks();
-        selection.put("chunkCount", chunks.size());
-        if (!chunks.isEmpty()) {
-            int minChunkX = Integer.MAX_VALUE;
-            int minChunkZ = Integer.MAX_VALUE;
-            int maxChunkX = Integer.MIN_VALUE;
-            int maxChunkZ = Integer.MIN_VALUE;
-            for (ChunkMeshSnapshot chunk : chunks) {
-                ChunkCoordinate coord = chunk.coordinate();
-                minChunkX = Math.min(minChunkX, coord.x());
-                minChunkZ = Math.min(minChunkZ, coord.z());
-                maxChunkX = Math.max(maxChunkX, coord.x());
-                maxChunkZ = Math.max(maxChunkZ, coord.z());
-            }
-            selection.put("minChunkX", minChunkX);
-            selection.put("minChunkZ", minChunkZ);
-            selection.put("maxChunkX", maxChunkX);
-            selection.put("maxChunkZ", maxChunkZ);
+        selection.put("anchorWorldX", summary.anchorWorldX());
+        selection.put("anchorWorldZ", summary.anchorWorldZ());
+        selection.put("chunkCount", summary.chunkCount());
+        if (summary.chunkCount() > 0) {
+            selection.put("minChunkX", summary.minChunkX());
+            selection.put("minChunkZ", summary.minChunkZ());
+            selection.put("maxChunkX", summary.maxChunkX());
+            selection.put("maxChunkZ", summary.maxChunkZ());
         }
         return selection;
     }
 
     private static Map<String, Object> buildCoordinateSystem(
-            VoxelSceneSnapshot scene,
+            ExportSceneSummary summary,
             ExportOriginMode originMode,
+            ExportGranularity granularity,
             OriginOffset originOffset) {
         Map<String, Object> coord = new LinkedHashMap<>();
         coord.put("handedness", "RIGHT_HANDED");
@@ -154,10 +231,37 @@ final class ExportMetadataWriter {
         offset.put("z", originOffset.z());
         coord.put("originOffset", offset);
 
-        MeshBounds anchorBounds = scene.bounds();
-        double shiftX = scene.anchorWorldX() + originOffset.x();
-        double shiftY = originOffset.y();
-        double shiftZ = scene.anchorWorldZ() + originOffset.z();
+        MeshBounds anchorBounds = summary.bounds();
+        double shiftX;
+        double shiftY;
+        double shiftZ;
+        switch (originMode) {
+            case ANCHOR -> {
+                shiftX = 0.0;
+                shiftY = 0.0;
+                shiftZ = 0.0;
+            }
+            case CENTERED -> {
+                if (granularity == ExportGranularity.PER_BLOCK_NODES) {
+                    long snapCenterX = Double.isFinite(anchorBounds.centerX()) ? Math.round(anchorBounds.centerX()) : 0L;
+                    long snapMinY = Double.isFinite(anchorBounds.minY()) ? (long) Math.floor(anchorBounds.minY()) : 0L;
+                    long snapCenterZ = Double.isFinite(anchorBounds.centerZ()) ? Math.round(anchorBounds.centerZ()) : 0L;
+                    shiftX = -(double) snapCenterX;
+                    shiftY = -(double) snapMinY;
+                    shiftZ = -(double) snapCenterZ;
+                } else {
+                    shiftX = -anchorBounds.centerX();
+                    shiftY = -anchorBounds.minY();
+                    shiftZ = -anchorBounds.centerZ();
+                }
+            }
+            case WORLD -> {
+                shiftX = summary.anchorWorldX();
+                shiftY = 0.0;
+                shiftZ = summary.anchorWorldZ();
+            }
+            default -> throw new IllegalStateException("Unexpected originMode: " + originMode);
+        }
         Map<String, Object> bounds = new LinkedHashMap<>();
         bounds.put("min", List.of(
                 anchorBounds.minX() + shiftX,
@@ -176,48 +280,95 @@ final class ExportMetadataWriter {
         map.put("originMode", options.originMode().name());
         map.put("granularity", options.granularity().name());
         map.put("textureMode", options.textureMode().name());
+        map.put("materialProfile", options.materialProfile().name());
+        if (options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR) {
+            map.put("emissiveStrength", options.emissiveStrength());
+        }
         map.put("capSelectionBoundaries", options.capSelectionBoundaries());
         map.put("solidLeaves", options.solidLeaves());
         map.put("excludedBlockIds", List.copyOf(options.excludedBlockIds()));
+        if (options.minX().isPresent()) {
+            map.put("minX", options.minX().getAsLong());
+        }
+        if (options.maxX().isPresent()) {
+            map.put("maxX", options.maxX().getAsLong());
+        }
+        if (options.minY().isPresent()) {
+            map.put("minY", options.minY().getAsInt());
+        }
+        if (options.maxY().isPresent()) {
+            map.put("maxY", options.maxY().getAsInt());
+        }
+        if (options.minZ().isPresent()) {
+            map.put("minZ", options.minZ().getAsLong());
+        }
+        if (options.maxZ().isPresent()) {
+            map.put("maxZ", options.maxZ().getAsLong());
+        }
         return map;
     }
 
     private static Map<String, Object> buildStatistics(
-            VoxelSceneSnapshot scene,
+            ExportSceneSummary summary,
+            SceneExportOptions options,
             int vertexCount,
             int faceCount,
             int materialCount,
-            boolean textured) {
-        long warningTotal = 0L;
-        for (MeshWarning warning : scene.warnings()) {
-            warningTotal += warning.occurrences();
-        }
+            boolean textured,
+            InstancedStats instancedStats,
+            int emissiveMaterialCount) {
         Map<String, Object> stats = new LinkedHashMap<>();
-        stats.put("blockCount", scene.blockCount());
+        stats.put("blockCount", summary.blockCount());
         stats.put("vertexCount", vertexCount);
         stats.put("faceCount", faceCount);
         stats.put("materialCount", materialCount);
         stats.put("textured", textured);
-        stats.put("warningCount", warningTotal);
+        stats.put("warningCount", summary.totalWarningCount());
+        if (options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR) {
+            stats.put("emissiveMaterialCount", emissiveMaterialCount);
+        }
+        if ((options.granularity() == ExportGranularity.PER_BLOCK_INSTANCED
+                || options.granularity() == ExportGranularity.PER_BLOCK_NODES)
+                && instancedStats != null) {
+            stats.put("prototypeCount", instancedStats.prototypeCount());
+            stats.put("instanceCount", instancedStats.instanceCount());
+            if (options.granularity() == ExportGranularity.PER_BLOCK_NODES
+                    && instancedStats.groupCount() != null) {
+                stats.put("groupCount", instancedStats.groupCount());
+            }
+        }
         return stats;
     }
 
-    private static Map<String, Object> buildFiles(Path primaryFile, List<Path> auxiliaryFiles) {
+    private static Map<String, Object> buildFiles(
+            Path outputDirectory,
+            Path primaryFile,
+            List<Path> auxiliaryFiles) {
+        Path normalizedRoot = outputDirectory.toAbsolutePath().normalize();
         Map<String, Object> files = new LinkedHashMap<>();
-        files.put("primary", primaryFile.getFileName().toString());
+        files.put("primary", toRelativePosixPath(normalizedRoot, primaryFile));
         List<String> auxNames = new ArrayList<>(auxiliaryFiles.size());
         for (Path aux : auxiliaryFiles) {
-            auxNames.add(aux.getFileName().toString());
+            auxNames.add(toRelativePosixPath(normalizedRoot, aux));
         }
         files.put("auxiliary", auxNames);
         return files;
     }
 
-    private static Map<String, Long> buildWarningsSummary(List<MeshWarning> warnings) {
-        Map<String, Long> summary = new TreeMap<>();
-        for (MeshWarning warning : warnings) {
-            summary.merge(warning.code().name(), (long) warning.occurrences(), Long::sum);
+    private static String toRelativePosixPath(Path normalizedRoot, Path targetFile) {
+        Path normalizedTarget = targetFile.toAbsolutePath().normalize();
+        if (!normalizedTarget.startsWith(normalizedRoot) || normalizedTarget.equals(normalizedRoot)) {
+            throw new IllegalArgumentException(
+                    "Metadata file path must reside inside outputDirectory: " + targetFile);
         }
-        return summary;
+        Path relative = normalizedRoot.relativize(normalizedTarget);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < relative.getNameCount(); i++) {
+            if (i > 0) {
+                sb.append('/');
+            }
+            sb.append(relative.getName(i));
+        }
+        return sb.toString();
     }
 }

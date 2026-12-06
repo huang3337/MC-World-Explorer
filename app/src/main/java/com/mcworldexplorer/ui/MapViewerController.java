@@ -37,6 +37,7 @@ import com.mcworldexplorer.viewer.ViewerMapReturnState;
 import com.mcworldexplorer.viewer.ViewerPerformanceProfile;
 import com.mcworldexplorer.viewer.ViewerProgress;
 import com.mcworldexplorer.viewer.ViewerRangeOption;
+import com.mcworldexplorer.viewer.ViewerRelocateListener;
 import com.mcworldexplorer.viewer.ViewerRequest;
 import com.mcworldexplorer.viewer.ViewerCachedArea;
 import com.mcworldexplorer.viewer.ViewerTaskListener;
@@ -123,6 +124,7 @@ public final class MapViewerController {
     private final MapTileLoadTracker tileLoadTracker = new MapTileLoadTracker();
     private SavedRangeOverview savedOverview;
     private SurfaceExportDialog surfaceExport;
+    private SceneExportDialog sceneExport;
     private Task<Path> viewportExport;
     private final MapDisplayQueue displayQueue = new MapDisplayQueue();
     private WritableImage missingTerrainImage;
@@ -263,6 +265,8 @@ public final class MapViewerController {
     @FXML
     private Button viewerConfirmButton;
     @FXML
+    private Button viewerExportButton;
+    @FXML
     private Button viewerCancelButton;
     @FXML
     private Label statusLabel;
@@ -330,7 +334,7 @@ public final class MapViewerController {
         selectionTooltip.textProperty().bind(viewerSelectionLabel.textProperty());
         viewerSelectionLabel.setTooltip(selectionTooltip);
         viewerSelectionLabel.textProperty().addListener((observable,previous,current)->refreshResourceSettings());
-        modelPluginLibrary=new ModelPluginLibraryController(()->!viewerTaskRunning&&!cacheMaintenanceInProgress&&!shuttingDown,
+        modelPluginLibrary=new ModelPluginLibraryController(()->!viewerTaskRunning&&!sceneExportRunning()&&!cacheMaintenanceInProgress&&!shuttingDown,
             this::acceptPluginLibrarySnapshot,text->{modelPluginNotice=text;if(resourceSettingsPane!=null)resourceSettingsPane.showPluginFeedback(text);refreshResourceSettings();});
         modelPluginLibrary.initialize();
         viewerAreaList = new ViewerAreaList(() -> {
@@ -338,6 +342,7 @@ public final class MapViewerController {
             viewerAreasButton.requestFocus();
         });
         viewerAreaList.setOnOpen(this::reopenViewerArea);
+        viewerAreaList.setOnExport(this::exportViewerArea);
         viewerAreaList.setOnRemove(this::removeViewerArea);
         viewerAreaList.setOnClear(() -> removeViewerAreas(viewerCachedPreviews, true));
         viewerAreasHost.getChildren().setAll(viewerAreaList);
@@ -749,6 +754,7 @@ public final class MapViewerController {
         if (viewerTaskRunning || viewerLockedSelection != null) return;
         activeViewerTarget = null;
         viewerConfirmButton.setDisable(true);
+        updateViewerSelectionActions();
         long width = (long) selection.maxX() - selection.minX() + 1;
         long depth = (long) selection.maxZ() - selection.minZ() + 1;
         viewerSelectionLabel.setText(String.format("%d x %d（%d 个区块）%s", width, depth,
@@ -795,6 +801,14 @@ public final class MapViewerController {
     @FXML
     private void handleViewerConfirm(ActionEvent event) {
         startViewerTask();
+    }
+
+    @FXML
+    private void handleViewerExport(ActionEvent event) {
+        if (viewerLockedSelection == null || world == null || dimension == null) {
+            return;
+        }
+        openSceneExportDialog(viewerLockedSelection);
     }
 
     @FXML
@@ -900,13 +914,31 @@ public final class MapViewerController {
         StackPane.setMargin(mapZoomControls, new javafx.geometry.Insets(0, visible ? 320 : 16, 16, 0));
     }
 
+    private boolean sceneExportRunning() {
+        return sceneExport != null && sceneExport.isExporting();
+    }
+
+    private boolean viewerAreasBusy() {
+        return viewerTaskRunning
+                || viewerResourceLookup != null
+                || pluginOperationRunning()
+                || cacheMaintenanceInProgress
+                || shuttingDown;
+    }
+
+    private void refreshViewerAreaBusyState() {
+        if (viewerAreaList != null) {
+            viewerAreaList.setAreas(viewerCachedPreviews, viewerProfile, viewerAreasBusy());
+        }
+    }
+
     private void updateViewerAreaList(List<ViewerCachedArea> areas) {
         viewerCachedPreviews = List.copyOf(areas);
         validViewerCachedAreas = areas.stream().map(area -> area.key().target())
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
         viewport.setViewerCachedAreas(validViewerCachedAreas);
         viewerAreasButton.setText("已加载区域 · " + areas.size());
-        viewerAreaList.setAreas(areas, viewerProfile, viewerTaskRunning);
+        viewerAreaList.setAreas(areas, viewerProfile, viewerAreasBusy());
     }
 
     private void removeViewerArea(ViewerCachedArea area) {
@@ -914,8 +946,7 @@ public final class MapViewerController {
     }
 
     private void removeViewerAreas(List<ViewerCachedArea> areas, boolean clearList) {
-        if (world == null || dimension == null || viewerCoordinator == null || viewerTaskRunning
-                || cacheMaintenanceInProgress) return;
+        if (world == null || dimension == null || viewerCoordinator == null || viewerAreasBusy()) return;
         var keys = areas.stream().map(ViewerCachedArea::key)
                 .filter(key -> key.world().equals(world.getFolderPath().toAbsolutePath().normalize())
                         && key.dimensionId().equals(dimension.id()))
@@ -934,7 +965,7 @@ public final class MapViewerController {
     }
 
     private void reopenViewerArea(ViewerCachedArea area) {
-        if (world == null || dimension == null || viewerTaskRunning || cacheMaintenanceInProgress
+        if (world == null || dimension == null || viewerAreasBusy()
                 || !area.key().world().equals(world.getFolderPath().toAbsolutePath().normalize())
                 || !area.key().dimensionId().equals(dimension.id())
                 || !viewerProfile.allows(area.key().target())) return;
@@ -1003,6 +1034,17 @@ public final class MapViewerController {
         if (viewerCoordinator == null) {
             viewerCoordinator = new VoxelPreviewCoordinator(
                     new LwjglViewerWindow(), viewerProfile);
+            viewerCoordinator.setRelocateListener(new ViewerRelocateListener() {
+                @Override
+                public void onRelocateRequested(ChunkRectangle nextTarget) {
+                    Platform.runLater(() -> handleViewerRelocateRequest(nextTarget));
+                }
+
+                @Override
+                public void onCancelRelocate() {
+                    Platform.runLater(() -> handleViewerRelocateCancel());
+                }
+            });
         }
         viewerCoordinator.setModelRules(modelPluginSelection.rules());
         viewerCoordinator.setResource(viewerResourcePath, world.getVersionName(),viewerResourceInstance);
@@ -1090,17 +1132,17 @@ public final class MapViewerController {
             public void exportDiagnostics(){exportResourceDiagnostics();}
             public void openPluginGuide(){PluginGuideDialog.show(resourceSettingsWindow());}
             public String pluginNotice(){return modelPluginNotice;}
-            public boolean canApply(){return !viewerTaskRunning&&!cacheMaintenanceInProgress&&!shuttingDown&&!pluginOperationRunning()&&modelPluginLibrary!=null&&modelPluginLibrary.ready();}
+            public boolean canApply(){return !viewerTaskRunning&&!sceneExportRunning()&&!cacheMaintenanceInProgress&&!shuttingDown&&!pluginOperationRunning()&&modelPluginLibrary!=null&&modelPluginLibrary.ready();}
             public void applyAsync(Set<ResourceLocation> enabled,java.util.function.Consumer<Exception> completion){modelPluginLibrary.apply(enabled,completion);}
             public boolean externalReady(){return modelPluginLibrary!=null&&modelPluginLibrary.ready();}
-            public boolean canReloadPlugins(){return !viewerTaskRunning&&!cacheMaintenanceInProgress&&!shuttingDown&&!pluginOperationRunning();}
+            public boolean canReloadPlugins(){return !viewerTaskRunning&&!sceneExportRunning()&&!cacheMaintenanceInProgress&&!shuttingDown&&!pluginOperationRunning();}
             public boolean pluginOperationRunning(){return MapViewerController.this.pluginOperationRunning();}
             public Set<ResourceLocation> externalPlugins(){return modelPluginLibrary==null?Set.of():modelPluginLibrary.external();}
             public void installPlugin(){modelPluginLibrary.choosePackage(resourceSettingsWindow(),null);}
             public void updatePlugin(ResourceLocation id){modelPluginLibrary.choosePackage(resourceSettingsWindow(),id);}
             public void uninstallPlugin(ResourceLocation id){modelPluginLibrary.uninstall(resourceSettingsWindow(),id);}
             public void reloadPlugins(){modelPluginLibrary.reload();}
-            public boolean resourceActionsAvailable(){return !viewerTaskRunning&&!cacheMaintenanceInProgress&&!shuttingDown&&!pluginOperationRunning()&&world!=null&&world.isParsed()&&viewerResourceLookup==null;}
+            public boolean resourceActionsAvailable(){return !viewerTaskRunning&&!sceneExportRunning()&&!cacheMaintenanceInProgress&&!shuttingDown&&!pluginOperationRunning()&&world!=null&&world.isParsed()&&viewerResourceLookup==null;}
             public void automatic(){handleViewerAutomaticTexture(new ActionEvent());}
             public void chooseClient(){handleViewerTexture(new ActionEvent());}
             public void chooseInstance(){handleViewerResourceInstance(new ActionEvent());}
@@ -1112,16 +1154,25 @@ public final class MapViewerController {
     }
 
 
-    private void refreshResourceSettings(){if(resourceSettingsPane!=null)resourceSettingsPane.refresh();}
+    private void refreshResourceSettings(){
+        if(resourceSettingsPane!=null)resourceSettingsPane.refresh();
+        updateViewerSelectionActions();
+        refreshViewerAreaBusyState();
+    }
     private boolean pluginOperationRunning(){return modelPluginLibrary!=null&&modelPluginLibrary.busy();}
     private void acceptPluginLibrarySnapshot(ModelPluginStore.Snapshot snapshot){
         if(shuttingDown)return;
         var selection=snapshot.selection();boolean executionChanged=!modelPluginExecutions.equals(snapshot.executions());
-        boolean changed=executionChanged||!selection.rules().fingerprint().equals(modelPluginSelection.rules().fingerprint());
+        boolean rulesFingerprintChanged=!selection.rules().fingerprint().equals(modelPluginSelection.rules().fingerprint());
+        boolean changed=executionChanged||rulesFingerprintChanged;
         if(viewerCoordinator!=null)viewerCoordinator.setModelRules(selection.rules(),executionChanged);
         modelPluginExecutions=snapshot.executions();modelPlugins=snapshot.catalog();modelPluginSelection=selection;
         if(resourceSettingsPane!=null)resourceSettingsPane.replacePlugins(modelPlugins,selection.enabled());
-        if(changed){cancelViewerCacheInspection();updateViewerAreaList(List.of());viewport.invalidateViewerLoadedSelection();invalidateResourceDiagnostics("解析插件已改变，重新生成后显示资源诊断");if(viewerLockedSelection!=null)viewerConfirmButton.setText("生成三维预览");refreshViewerCachedAreas();}
+        if(sceneExport!=null&&!sceneExport.isExporting()){
+            if(rulesFingerprintChanged){sceneExport.close();sceneExport=null;}
+            else if(executionChanged){sceneExport.updateModelRules(selection.rules());}
+        }
+        if(changed){cancelViewerCacheInspection();updateViewerAreaList(List.of());viewport.invalidateViewerLoadedSelection();invalidateResourceDiagnostics("解析插件已改变，重新生成后显示资源诊断");if(viewerLockedSelection!=null)viewerConfirmButton.setText("生成三维预览");updateViewerSelectionActions();refreshViewerCachedAreas();}
         refreshResourceSettings();
     }
 
@@ -1167,6 +1218,8 @@ public final class MapViewerController {
         viewerResourceLookupId++;
         if (viewerResourceLookup != null) viewerResourceLookup.cancel(true);
         viewerResourceLookup = null;
+        updateViewerSelectionActions();
+        refreshViewerAreaBusyState();
     }
 
     private void startViewerResourceLookup(Path explicit) {
@@ -1178,6 +1231,7 @@ public final class MapViewerController {
         viewerTextureMenu.setText(explicit == null ? "纹理：查找中" : "纹理：校验中");
         viewerTextureMenu.setTooltip(new Tooltip("正在检查本地客户端资源，不会下载或修改存档"));
         viewerConfirmButton.setDisable(true);
+        if (viewerExportButton != null) viewerExportButton.setDisable(true);
         Task<ClientResourceLocator.Result> task = new Task<>() {
             @Override protected ClientResourceLocator.Result call() throws Exception {
                 if (explicit != null && ClientResourceLocator.isValidVersion(version)) {
@@ -1196,6 +1250,8 @@ public final class MapViewerController {
             }
         };
         viewerResourceLookup = task;
+        updateViewerSelectionActions();
+        refreshViewerAreaBusyState();
         task.setOnSucceeded(event -> {
             if (lookupId != viewerResourceLookupId || shuttingDown || world == null
                     || !world.getFolderPath().toAbsolutePath().normalize().equals(worldPath)) return;
@@ -1240,14 +1296,19 @@ public final class MapViewerController {
                 : path + "\n生成时校验资源；按选区实际状态解析；按通用模型与可用存档颜色生成；未支持内容会给出诊断。"));
         if (viewerLockedSelection != null) viewerConfirmButton.setText("生成三维预览");
         viewerConfirmButton.setDisable(viewerTaskRunning || viewerResourceLookup != null || viewerLockedSelection == null);
+        updateViewerSelectionActions();
         viewerSelectionLabel.setText(path == null ? "已切换简化颜色，可重新生成三维区域"
                 : "已选择客户端资源，可生成三维预览");
         refreshResourceSettings();
     }
 
     private void startViewerTask() {
+        startViewerTask(false);
+    }
+
+    private void startViewerTask(boolean preserveCameraOnReplace) {
         if(pluginOperationRunning()){viewerSelectionLabel.setText("正在处理解析插件，完成后可生成预览");return;}
-        if(modelPluginLibrary!=null&&modelPluginLibrary.needsRestart()){modelPluginLibrary.recoverForPreview(this::startViewerTask);return;}
+        if(modelPluginLibrary!=null&&modelPluginLibrary.needsRestart()){modelPluginLibrary.recoverForPreview(()->startViewerTask(preserveCameraOnReplace));return;}
         if (viewerTaskRunning || viewerResourceLookup != null || viewerLockedSelection == null
                 || world == null || dimension == null || layer == null) {
             return;
@@ -1304,7 +1365,8 @@ public final class MapViewerController {
                         public void onCancelled(long requestId) {
                             Platform.runLater(() -> acceptViewerCancellation(requestId));
                         }
-                    });
+                    },
+                    preserveCameraOnReplace);
         } catch (RuntimeException e) {
             LOGGER.error("Failed to start voxel preview", e);
             activeViewerRequestId = -1;
@@ -1313,6 +1375,55 @@ public final class MapViewerController {
             setViewerTaskUi(false);
             restoreActiveViewerTarget();
             viewerSelectionLabel.setText("三维预览启动失败：" + shortMessage(e));
+            if (viewerCoordinator != null) {
+                viewerCoordinator.updateRelocateStatus(false, "重定位失败：" + shortMessage(e));
+            }
+        }
+    }
+
+    private void handleViewerRelocateRequest(ChunkRectangle nextTarget) {
+        if (nextTarget == null || shuttingDown || world == null || dimension == null || layer == null
+                || cacheMaintenanceInProgress || pluginOperationRunning() || viewerResourceLookup != null) {
+            if (viewerCoordinator != null) {
+                viewerCoordinator.updateRelocateStatus(false, "当前状态不可重定位");
+            }
+            return;
+        }
+        if (!viewerProfile.allows(nextTarget)) {
+            if (viewerCoordinator != null) {
+                viewerCoordinator.updateRelocateStatus(false, "超出当前性能档位上限");
+            }
+            return;
+        }
+        if (!viewerModeButton.isSelected()) {
+            viewerModeButton.setSelected(true);
+            enterViewerMode();
+        }
+        if (viewerTaskRunning) {
+            cancelViewerTask(false);
+        }
+        viewport.centerOn(
+                (long) nextTarget.minX() * 16L + nextTarget.width() * 8L,
+                (long) nextTarget.minZ() * 16L + nextTarget.depth() * 8L);
+        viewerLockedSelection = null;
+        viewport.lockViewerSelection(nextTarget);
+        lockViewerSelection(nextTarget);
+        if (viewerCoordinator != null) {
+            viewerCoordinator.updateRelocateStatus(true, "正在准备重定位…");
+        }
+        startViewerTask(true);
+        if (!viewerTaskRunning && !(modelPluginLibrary != null && modelPluginLibrary.needsRestart())
+                && viewerCoordinator != null) {
+            viewerCoordinator.updateRelocateStatus(false, "当前状态不可重定位");
+        }
+    }
+
+    private void handleViewerRelocateCancel() {
+        if (viewerTaskRunning) {
+            cancelViewerTask(true);
+        }
+        if (viewerCoordinator != null) {
+            viewerCoordinator.updateRelocateStatus(false, "已取消重定位");
         }
     }
 
@@ -1323,6 +1434,9 @@ public final class MapViewerController {
         viewerSelectionLabel.setText(progress.message());
         viewerProgressBar.setProgress(progress.fraction());
         viewerProgressBar.setVisible(progress.determinate());
+        if (viewerCoordinator != null) {
+            viewerCoordinator.updateRelocateStatus(true, progress.message());
+        }
     }
 
     private void acceptViewerSuccess(long requestId, ViewerTaskResult result) {
@@ -1366,6 +1480,9 @@ public final class MapViewerController {
         } else {
             clearViewerSelection(state);
         }
+        if (viewerCoordinator != null) {
+            viewerCoordinator.updateRelocateStatus(false, "");
+        }
     }
 
     private void acceptViewerFailure(long requestId, Throwable failure) {
@@ -1380,6 +1497,9 @@ public final class MapViewerController {
         restoreActiveViewerTarget();
         viewerSelectionLabel.setText("生成失败：" + shortMessage(failure));
         viewerConfirmButton.setText("重新生成");
+        if (viewerCoordinator != null) {
+            viewerCoordinator.updateRelocateStatus(false, "重定位失败：" + shortMessage(failure));
+        }
         refreshViewerCachedAreas();
     }
 
@@ -1392,6 +1512,9 @@ public final class MapViewerController {
         setViewerTaskUi(false);
         clearViewerSelection("已取消生成；" + viewerSelectionHint());
         invalidateResourceDiagnostics("本次生成已取消，未取得新的解析报告。");
+        if (viewerCoordinator != null) {
+            viewerCoordinator.updateRelocateStatus(false, "已取消重定位");
+        }
         refreshViewerCachedAreas();
         refreshResourceSettings();
     }
@@ -1405,6 +1528,7 @@ public final class MapViewerController {
         viewerTaskRunning = false;
         if (viewerCoordinator != null) {
             viewerCoordinator.cancel();
+            viewerCoordinator.updateRelocateStatus(false, "");
         }
         invalidateResourceDiagnostics("本次生成已取消，未取得新的解析报告。");
         setViewerTaskUi(false);
@@ -1426,6 +1550,7 @@ public final class MapViewerController {
         viewport.lockViewerSelection(viewerLockedSelection);
         viewerConfirmButton.setDisable(viewerResourceLookup != null);
         activeViewerTarget = null;
+        updateViewerSelectionActions();
     }
 
     private void setViewerTaskUi(boolean running) {
@@ -1434,7 +1559,7 @@ public final class MapViewerController {
         if (viewport != null) viewport.setViewerTaskRunning(running);
         updateViewerSelectionActions();
         refreshResourceSettings();
-        if (viewerAreaList != null) viewerAreaList.setAreas(viewerCachedPreviews, viewerProfile, running);
+        refreshViewerAreaBusyState();
         if (viewerProgressBar == null) {
             return;
         }
@@ -1454,6 +1579,17 @@ public final class MapViewerController {
         }
         if (viewerConfirmButton != null) {
             viewerConfirmButton.setDisable(viewerTaskRunning || viewerResourceLookup != null || viewerLockedSelection == null);
+        }
+        if (viewerExportButton != null) {
+            boolean canExport = world != null && dimension != null
+                    && viewerLockedSelection != null
+                    && viewerProfile.allows(viewerLockedSelection)
+                    && !viewerTaskRunning
+                    && viewerResourceLookup == null
+                    && !pluginOperationRunning()
+                    && !cacheMaintenanceInProgress
+                    && !shuttingDown;
+            viewerExportButton.setDisable(!canExport);
         }
     }
 
@@ -1755,6 +1891,59 @@ public final class MapViewerController {
     private void closeMapToolDialogs() {
         if (savedOverview != null) { savedOverview.close(); savedOverview = null; }
         if (surfaceExport != null) { surfaceExport.close(); surfaceExport = null; }
+        if (sceneExport != null) { sceneExport.close(); sceneExport = null; }
+    }
+
+    private void exportViewerArea(ViewerCachedArea area) {
+        if (area == null || world == null || dimension == null || viewerAreasBusy()) {
+            return;
+        }
+        if (!area.key().world().equals(world.getFolderPath().toAbsolutePath().normalize())
+                || !area.key().dimensionId().equals(dimension.id())) {
+            return;
+        }
+        openSceneExportDialog(area.key().target());
+    }
+
+    private void openSceneExportDialog(ChunkRectangle target) {
+        if (target == null || world == null || dimension == null || viewerAreasBusy()) {
+            return;
+        }
+        String rulesFingerprint = modelPluginSelection.rules().fingerprint();
+        if (sceneExport != null && sceneExport.isShowing()) {
+            if ((sceneExport.isExporting() && sceneExport.isSameTarget(target))
+                    || (!(modelPluginLibrary != null && modelPluginLibrary.needsRestart())
+                            && sceneExport.matchesContext(target, viewerResourcePath, viewerResourceInstance, rulesFingerprint))) {
+                sceneExport.focusIfOpen();
+                return;
+            }
+        }
+        if (modelPluginLibrary != null && modelPluginLibrary.needsRestart()) {
+            modelPluginLibrary.recover(
+                    () -> openSceneExportDialog(target),
+                    failure -> statusLabel.setText("模型插件恢复失败：" + shortMessage(failure)));
+            return;
+        }
+        closeMapToolDialogs();
+        sceneExport = new SceneExportDialog(
+                viewportHost.getScene().getWindow(),
+                world,
+                dimension,
+                target,
+                viewerResourcePath,
+                viewerResourceInstance,
+                modelPluginSelection.rules(),
+                exportFolders,
+                statusLabel::setText,
+                (onReady, onFailure) -> {
+                    if (modelPluginLibrary != null && modelPluginLibrary.needsRestart()) {
+                        modelPluginLibrary.recover(() -> onReady.accept(modelPluginSelection.rules()), onFailure);
+                    } else {
+                        onReady.accept(modelPluginSelection.rules());
+                    }
+                },
+                this::refreshResourceSettings);
+        sceneExport.show();
     }
 
     @FXML private void handleSurfaceExport(ActionEvent event) {

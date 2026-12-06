@@ -12,6 +12,18 @@ import java.util.Objects;
  */
 public interface SceneExporter {
     /**
+     * Returns the built-in {@link SceneExporter} implementation for {@code format}.
+     */
+    static SceneExporter forFormat(SceneExportFormat format) {
+        Objects.requireNonNull(format, "format");
+        return switch (format) {
+            case WAVEFRONT_OBJ -> WavefrontObjExporter.instance();
+            case GLB -> GltfSceneExporter.glb();
+            case GLTF -> GltfSceneExporter.gltf();
+        };
+    }
+
+    /**
      * Returns the output format produced by this exporter.
      */
     SceneExportFormat format();
@@ -41,6 +53,21 @@ public interface SceneExporter {
             String baseName,
             SceneExportOptions options,
             CancellationSignal cancellation) throws IOException;
+
+    /**
+     * Exports {@code scene} into {@code outputDirectory} using the provided options, cancellation signal,
+     * and progress callback.
+     */
+    default SceneExportResult exportScene(
+            VoxelSceneSnapshot scene,
+            Path outputDirectory,
+            String baseName,
+            SceneExportOptions options,
+            CancellationSignal cancellation,
+            SceneExportProgress progress) throws IOException {
+        Objects.requireNonNull(progress, "progress");
+        return exportScene(scene, outputDirectory, baseName, options, cancellation);
+    }
 
     /**
      * Exports {@code scene} using {@link SceneExportOptions#defaults()} and no cancellation.

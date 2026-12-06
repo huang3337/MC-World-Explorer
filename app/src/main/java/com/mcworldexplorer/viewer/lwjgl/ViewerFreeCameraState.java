@@ -39,6 +39,19 @@ record ViewerFreeCameraState(double x, double y, double z, double yaw, double pi
         return new ViewerFreeCameraState(Math.clamp(x + dx * amount, -1_000_000, 1_000_000),
                 Math.clamp(y + dy * amount, -1_000_000, 1_000_000), Math.clamp(z + dz * amount, -1_000_000, 1_000_000), yaw, pitch, speed);
     }
+    ViewerFreeCameraState reanchor(double deltaX, double deltaZ) {
+        if (!Double.isFinite(deltaX) || !Double.isFinite(deltaZ)) {
+            throw new IllegalArgumentException("reanchor delta must be finite");
+        }
+        return new ViewerFreeCameraState(
+                Math.clamp(x + deltaX, -1_000_000, 1_000_000),
+                y,
+                Math.clamp(z + deltaZ, -1_000_000, 1_000_000),
+                yaw,
+                pitch,
+                speed);
+    }
+
     ViewerOrbitCameraState.CameraPose pose() {
         return new ViewerOrbitCameraState.CameraPose(x, y, z,
                 x + Math.sin(yaw) * Math.cos(pitch), y + Math.sin(pitch), z - Math.cos(yaw) * Math.cos(pitch));

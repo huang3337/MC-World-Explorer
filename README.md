@@ -3,7 +3,7 @@
 <h1 align="center">MC World Explorer</h1>
 
 <p align="center">在游戏外打开 Minecraft Java 版存档，沿着二维地图找路，再走进选中的三维场景。</p>
-<p align="center"><a href="https://gitee.com/huang3337/MC-World-Explorer/releases/latest"><strong>国内镜像下载（Gitee）</strong></a> · <a href="https://github.com/huang3337/MC-World-Explorer/releases/latest"><strong>GitHub 下载</strong></a> · <a href="docs/README.md">使用文档</a> · <a href="docs/SDK_GUIDE.md">开发者 SDK</a> · <a href="docs/PLUGIN_DEVELOPMENT.md#agent-prompt">AI 扩展构建提示词</a> · <a href="docs/releases/V0.8.1.md">0.8.1 版本说明</a></p>
+<p align="center"><a href="https://gitee.com/huang3337/MC-World-Explorer/releases/latest"><strong>国内镜像下载（Gitee）</strong></a> · <a href="https://github.com/huang3337/MC-World-Explorer/releases/latest"><strong>GitHub 下载</strong></a> · <a href="docs/README.md">使用文档</a> · <a href="docs/SDK_GUIDE.md">开发者 SDK</a> · <a href="docs/PLUGIN_DEVELOPMENT.md#agent-prompt">AI 扩展构建提示词</a> · <a href="docs/releases/V0.9.2.md">0.9.2 版本说明</a></p>
 
 ## 从河湾找到村庄
 
@@ -69,7 +69,7 @@
 
 ## 在 Java 项目中接入无 UI 开发者 SDK
 
-核心只读引擎已独立拆分为纯 Java 21 模块 `:mc-world-explorer-sdk`（零 JavaFX 与 OpenGL 依赖），可在命令行工具、存档转换器或服务端批处理程序中直接读取 `1.2.1 – 26.x` Anvil 存档、生成三维体素网格、导出标准 Wavefront `.obj` / `.mtl` / `_atlas.png`（支持无客户端纯色导出及带客户端/实例资源的群系着色与双层遮罩烘焙），或无头渲染二维俯视 PNG 地图。
+核心只读引擎已独立拆分为纯 Java 21 模块 `:mc-world-explorer-sdk`（零 JavaFX 与 OpenGL 依赖），可在命令行工具、存档转换器或服务端批处理程序中直接读取 `1.2.1 – 26.x` Anvil 存档、生成三维体素网格、导出标准 Khronos glTF 2.0（`.glb` / `.gltf`）与 Wavefront `.obj` / `.mtl` 三维资产（支持无客户端纯色导出、带客户端/实例资源的群系着色与双层遮罩合成、独立贴图提取、逐方块/按方块类型拆分、精确三维方块 AABB 裁剪及静态自发光与增强 PBR 物理材质分级），或无头渲染二维俯视 PNG 地图。
 
 支持通过 JitPack（Gradle / Maven）按版本标签引入，也可直接使用 Release 附带的独立 SDK JAR。依赖坐标、内置安全边界与完整调用示例见 [SDK 使用指南](docs/SDK_GUIDE.md)。
 

@@ -132,6 +132,30 @@ public final class ViewerOrbitCameraState {
                 minDistance, maxDistance, maxTargetRadius);
     }
 
+    public ViewerOrbitCameraState reanchor(MeshBounds newBounds, double deltaX, double deltaZ) {
+        Objects.requireNonNull(newBounds, "newBounds");
+        if (!Double.isFinite(deltaX) || !Double.isFinite(deltaZ)) {
+            throw new IllegalArgumentException("reanchor delta must be finite");
+        }
+        double nextFocusX = focusX + deltaX;
+        double nextFocusY = focusY;
+        double nextFocusZ = focusZ + deltaZ;
+        double diagonal = Math.max(1.0, newBounds.diagonal());
+        double nextDefaultDistance = Math.max(32.0, diagonal * 1.5);
+        double nextMinDistance = Math.min(distance, Math.max(0.5, diagonal * 0.02));
+        double nextMaxDistance = Math.max(distance, Math.max(64.0, diagonal * 8.0));
+        double offsetX = nextFocusX - newBounds.centerX();
+        double offsetY = nextFocusY - newBounds.centerY();
+        double offsetZ = nextFocusZ - newBounds.centerZ();
+        double offsetLength = Math.sqrt(offsetX * offsetX + offsetY * offsetY + offsetZ * offsetZ);
+        double nextMaxTargetRadius = Math.max(diagonal, offsetLength);
+        return new ViewerOrbitCameraState(
+                newBounds.centerX(), newBounds.centerY(), newBounds.centerZ(),
+                nextFocusX, nextFocusY, nextFocusZ,
+                yaw, pitch, distance,
+                nextDefaultDistance, nextMinDistance, nextMaxDistance, nextMaxTargetRadius);
+    }
+
     public CameraPose pose() {
         double horizontal = Math.cos(pitch) * distance;
         return new CameraPose(
