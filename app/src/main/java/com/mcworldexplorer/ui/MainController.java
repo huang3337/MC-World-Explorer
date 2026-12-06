@@ -135,7 +135,7 @@ public class MainController {
         showModalCard(confirmCard);
     }
 
-    private void showFirstRunImportModal() {
+    private void showFirstRunImportModal(Runnable onFinished) {
         var scene = appRoot == null ? null : appRoot.getScene();
         var owner = scene == null ? null : scene.getWindow();
         VBox importCard = AboutDialog.createFirstRunImportCard(
@@ -143,6 +143,9 @@ public class MainController {
                 result -> {
                     refreshAfterLegacyImport();
                     closeModalOverlay();
+                    if (onFinished != null) {
+                        onFinished.run();
+                    }
                 },
                 () -> {
                     try {
@@ -151,6 +154,9 @@ public class MainController {
                         LOGGER.warn("Failed to persist first-run completion state", e);
                     }
                     closeModalOverlay();
+                    if (onFinished != null) {
+                        onFinished.run();
+                    }
                 });
         showModalCard(importCard);
     }
@@ -416,16 +422,17 @@ public class MainController {
         worldSearch.textProperty().addListener((observable, oldText, text) -> updateWorldTree());
         sortByName.selectedProperty().addListener((observable, previous, selected) -> updateWorldTree());
         loadWorlds();
-        Platform.runLater(() -> {
-            try {
-                if (portableSettings.shouldShowFirstRunImport()) {
-                    showFirstRunImportModal();
-                }
-            } catch (IOException e) {
-                LOGGER.debug("Skipping first-run import check due to I/O error", e);
-            }
-        });
-        startSilentUpdateCheckIfDue();
+        boolean shouldShowFirstRunImport = false;
+        try {
+            shouldShowFirstRunImport = portableSettings.shouldShowFirstRunImport();
+        } catch (IOException e) {
+            LOGGER.debug("Skipping first-run import check due to I/O error", e);
+        }
+        if (shouldShowFirstRunImport) {
+            Platform.runLater(() -> showFirstRunImportModal(this::startSilentUpdateCheckIfDue));
+        } else {
+            startSilentUpdateCheckIfDue();
+        }
     }
 
     private void loadWorlds() {

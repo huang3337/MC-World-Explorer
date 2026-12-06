@@ -21,7 +21,7 @@
 
 ### 方式一：通过 JitPack 引入（Gradle / Maven）
 
-已发布版本标签可通过 JitPack 直接拉取 `:mc-world-explorer-sdk`（仓库根目录已提供 `jitpack.yml`，以下示例以已发布的 `v0.8.1` 正式标签为例）：
+已发布版本标签可通过 JitPack 直接拉取 `:mc-world-explorer-sdk`（仓库根目录已提供 `jitpack.yml`，以下示例以 `v0.9.2` 正式标签为例）：
 
 **Gradle（Groovy DSL）：**
 
@@ -32,7 +32,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.huang3337:MC-World-Explorer:v0.8.1'
+    implementation 'com.github.huang3337:MC-World-Explorer:v0.9.2'
 }
 ```
 
@@ -50,12 +50,12 @@ dependencies {
     <dependency>
         <groupId>com.github.huang3337</groupId>
         <artifactId>MC-World-Explorer</artifactId>
-        <version>v0.8.1</version>
+        <version>v0.9.2</version>
     </dependency>
 </dependencies>
 ```
 
-（当前最新已发布远端正式标签为 `v0.8.1`；`0.9.2` 尚未发布远端标签，如需在本地接入包含 glTF 2.0 四档粒度导出、精确三维方块 AABB 裁剪、增强 PBR 与静态自发光材质的 `0.9.2` 构建，可通过下方方式二执行 `publishToMavenLocal` 或通过方式三直接引入 `build/core-0.9.2/sdk-dist/` 离线 JAR。）
+（`v0.9.2` 已完整包含 glTF 2.0 四档粒度导出、精确三维方块 AABB 裁剪、增强 PBR 与静态自发光材质；如需在离线环境或修改源码后直接测试本地构建，也可通过下方方式二执行 `publishToMavenLocal` 或通过方式三引入 `build/core-0.9.2/sdk-dist/` 离线 JAR。）
 
 ### 方式二：本地构建并发布到本地 Maven 仓库（`~/.m2`）
 

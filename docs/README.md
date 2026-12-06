@@ -43,7 +43,7 @@ JAR、SDK 构件与 Gradle 测试结果位于 `build/core-0.9.2/`，应用与 SD
 <details>
 <summary><strong>版本进度 · 由新到旧</strong></summary>
 
-[当前进度](progress/CURRENT.md)记录接续位置，[版本进度目录](progress/README.md)汇总各阶段。各版功能与限制见 [0.8.1 版本说明](releases/V0.8.1.md)、[0.7.9 版本说明](releases/V0.7.9.md)、[0.7.5 版本说明](releases/V0.7.5.md)与 [0.7.4 版本说明](releases/V0.7.4.md)。
+[当前进度](progress/CURRENT.md)记录接续位置，[版本进度目录](progress/README.md)汇总各阶段。各版功能与限制见 [0.9.2 版本说明](releases/V0.9.2.md)、[0.8.1 版本说明](releases/V0.8.1.md)、[0.7.9 版本说明](releases/V0.7.9.md)、[0.7.5 版本说明](releases/V0.7.5.md)与 [0.7.4 版本说明](releases/V0.7.4.md)。
 
 | 版本 | 记录 |
 |---|---|

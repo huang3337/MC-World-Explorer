@@ -4,7 +4,7 @@
 
 ## 对齐结果
 
-- 2026-12-06，0.9.2 方块级精确三维 AABB 裁剪、静态自发光/增强 PBR 材质、复合流体液面分类及桌面端导出弹窗审查的 7 项问题已修复归档，2 项高、5 项中。现有 166 个前缀、282 个已用编号，其中 191 个有正文或最终条目，91 个历史缺失编号继续占用。
+- 2026-12-06，0.9.2 方块级精确三维 AABB 裁剪、静态自发光/增强 PBR 材质、复合流体液面分类、便携版首启导入竞态及桌面端导出弹窗审查的 8 项问题已修复归档，3 项高、5 项中。现有 166 个前缀、283 个已用编号，其中 192 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-12-05，0.9.1 逐方块/按方块类型 glTF 2.0 导出、Y 轴高度裁剪与桌面端弹窗升级审查的 3 项问题已修复归档，3 项中。现有 165 个前缀、275 个已用编号，其中 184 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-12-04，0.9.0 glTF 2.0 导出、桌面端异步导出与 3D 视口重定位审查的 4 项问题已修复归档，1 项高、3 项中。现有 163 个前缀、272 个已用编号，其中 181 个有正文或最终条目，91 个历史缺失编号继续占用。
 - 2026-12-01，0.8.2 历史收口、导出公共抽象层与桌面端缩窗修复审查的 4 项问题已修复归档，1 项高、2 项中、1 项低。现有 161 个前缀、268 个已用编号，其中 177 个有正文或最终条目，91 个历史缺失编号继续占用。
@@ -91,7 +91,7 @@
 | `LwjglV04Renderer.java` | `LWJGLRENDER` | 001 | `ISSUE-LWJGLRENDER-001` | `ISSUE-LWJGLRENDER-002` | [V0.4：001](resolved/V0.4/LwjglV04Renderer.java.md) |
 | `LwjglV05Launcher.java` | `V05-MEM` | 001 | `ISSUE-V05-MEM-001` | `ISSUE-V05-MEM-002` | [V0.5：001](resolved/V0.5/LwjglV05Launcher.java.md) |
 | `LwjglViewerWindow.java` | `LWJWIN` | 001 | `ISSUE-LWJWIN-001` | `ISSUE-LWJWIN-002` | [V0.9.0：001](resolved/V0.9.0/LwjglViewerWindow.java.md) |
-| `MainController.java` | `CONTROLLER` | 001,002,003,004,005,006,007,008,009,010,011,012,013,014,015,016,017 | `ISSUE-CONTROLLER-017` | `ISSUE-CONTROLLER-018` | [V0.7.9：017](resolved/V0.7.9/MainController.java.md)；[V0.1.1：001–009](resolved/V0.1.1/MainController.java.md)；[V0.2：010–011](resolved/V0.2/MainController.java.md)；[V0.2.1：012–014](resolved/V0.2.1/MainController.java.md)；[V0.7：015–016](resolved/V0.7/MainController.java.md) |
+| `MainController.java` | `CONTROLLER` | 001,002,003,004,005,006,007,008,009,010,011,012,013,014,015,016,017,018 | `ISSUE-CONTROLLER-018` | `ISSUE-CONTROLLER-019` | [V0.9.2：018](resolved/V0.9.2/MainController.java.md)；[V0.7.9：017](resolved/V0.7.9/MainController.java.md)；[V0.1.1：001–009](resolved/V0.1.1/MainController.java.md)；[V0.2：010–011](resolved/V0.2/MainController.java.md)；[V0.2.1：012–014](resolved/V0.2.1/MainController.java.md)；[V0.7：015–016](resolved/V0.7/MainController.java.md) |
 | `MapCacheStorage.java` | `MAPCACHESTORAGE` | 001 | `ISSUE-MAPCACHESTORAGE-001` | `ISSUE-MAPCACHESTORAGE-002` | [V0.7.5：001](resolved/V0.7.5/MapCacheStorage.java.md) |
 | `MapRenderDevice.java` | `MAPRENDERDEVICE` | 001 | `ISSUE-MAPRENDERDEVICE-001` | `ISSUE-MAPRENDERDEVICE-002` | [V0.7.5：001](resolved/V0.7.5/MapRenderDevice.java.md) |
 | `MapRenderRequest.java` | `MAPREQ` | 001 | `ISSUE-MAPREQ-001` | `ISSUE-MAPREQ-002` | [V0.8.1：001](resolved/V0.8.1/MapRenderRequest.java.md) |

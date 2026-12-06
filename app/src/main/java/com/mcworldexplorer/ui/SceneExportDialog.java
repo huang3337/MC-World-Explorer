@@ -77,6 +77,7 @@ final class SceneExportDialog {
     private final ComboBox<SceneExportFormat> formatBox = new ComboBox<>();
     private final ComboBox<ExportGranularity> granularityBox = new ComboBox<>();
     private final Label granularityHint = new Label();
+    private final Label fullBlockWarningBanner = new Label();
     private final ComboBox<ExportOriginMode> originBox = new ComboBox<>();
     private final ComboBox<ExportTextureMode> textureBox = new ComboBox<>();
     private final ComboBox<ExportMaterialProfile> materialProfileBox = new ComboBox<>();
@@ -214,6 +215,8 @@ final class SceneExportDialog {
         statusLabel.textProperty().addListener((obs, before, after) -> resizeToContent());
         granularityHint.textProperty().addListener((obs, before, after) -> resizeToContent());
         granularityHint.visibleProperty().addListener((obs, before, after) -> resizeToContent());
+        fullBlockWarningBanner.textProperty().addListener((obs, before, after) -> resizeToContent());
+        fullBlockWarningBanner.visibleProperty().addListener((obs, before, after) -> resizeToContent());
 
         root.getChildren().addAll(formBox, progressBar, statusLabel);
         pane.setContent(root);
@@ -319,6 +322,15 @@ final class SceneExportDialog {
         granularityHint.setMaxWidth(Double.MAX_VALUE);
         granularityHint.setMinHeight(Region.USE_PREF_SIZE);
         granularityHint.managedProperty().bind(granularityHint.visibleProperty());
+
+        fullBlockWarningBanner.setId("sceneExportFullBlockWarning");
+        fullBlockWarningBanner.getStyleClass().add("export-warning-banner");
+        fullBlockWarningBanner.setWrapText(true);
+        fullBlockWarningBanner.setMinWidth(0);
+        fullBlockWarningBanner.setMaxWidth(Double.MAX_VALUE);
+        fullBlockWarningBanner.setMinHeight(Region.USE_PREF_SIZE);
+        fullBlockWarningBanner.setVisible(false);
+        fullBlockWarningBanner.managedProperty().bind(fullBlockWarningBanner.visibleProperty());
 
         originBox.setItems(FXCollections.observableArrayList(
                 ExportOriginMode.CENTERED,
@@ -474,6 +486,7 @@ final class SceneExportDialog {
         formBox.getChildren().setAll(
                 grid,
                 granularityHint,
+                fullBlockWarningBanner,
                 new Separator(),
                 geometryBox,
                 new Separator(),
@@ -541,6 +554,9 @@ final class SceneExportDialog {
             String hint = describeGranularityHint(format, granularityBox.getValue());
             granularityHint.setText(hint);
             granularityHint.setVisible(!hint.isEmpty());
+            String fullBlockWarning = describeFullBlockWarning(format, granularityBox.getValue());
+            fullBlockWarningBanner.setText(fullBlockWarning);
+            fullBlockWarningBanner.setVisible(!fullBlockWarning.isEmpty());
             extensionLabel.setText("." + (format == null ? SceneExportFormat.GLB : format).primaryExtension());
         } finally {
             updatingControls = false;
@@ -939,6 +955,17 @@ final class SceneExportDialog {
             case PER_BLOCK_TYPE -> "按方块种类分节点合批导出，兼顾低面数与按材质/种类批量编辑。";
             case PER_BLOCK_NODES -> "包含被遮挡内部方块与完整 6 面几何，便于在 Blender 中直接拆件框选；建议启用精确三维方块裁剪（AABB）避开无关地形与地下岩层，单次上限 100,000 非空气方块。";
             case PER_BLOCK_INSTANCED -> "使用 EXT_mesh_gpu_instancing 实例化扩展导出全量方块，面向引擎批量渲染，单次上限 250,000 非空气方块。";
+        };
+    }
+
+    static String describeFullBlockWarning(SceneExportFormat format, ExportGranularity granularity) {
+        if (format == SceneExportFormat.WAVEFRONT_OBJ || granularity == null) {
+            return "";
+        }
+        return switch (granularity) {
+            case PER_BLOCK_NODES -> "提醒：逐方块独立节点会导出包含地下岩层与墙体内部在内的全部非空气方块（上限 100,000 块）。建议勾选下方「精确三维方块裁剪范围（AABB）」并将最低 Y 抬高至地表附近，避开用不到的地下方块。";
+            case PER_BLOCK_INSTANCED -> "提醒：逐方块 GPU 实例化会导出包含地下岩层与墙体内部在内的全部非空气方块（上限 250,000 块），且仅面向支持 EXT_mesh_gpu_instancing 的引擎。建议勾选下方「精确三维方块裁剪范围（AABB）」并将最低 Y 抬高至地表附近。";
+            case MERGED_SURFACE, PER_BLOCK_TYPE -> "";
         };
     }
 

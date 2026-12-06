@@ -73,6 +73,18 @@ class LegacyDataImporterTest {
         assertTrue(PortableSettings.shouldShowFirstRunImport(freshPortable));
 
         Files.createDirectories(freshPortable.resolve("config"));
+        // Background startup update check timestamp alone must not suppress first-run import prompt.
+        Files.writeString(freshPortable.resolve("config/settings.properties"), "last_update_check_epoch_ms=1765000000000\n");
+        assertTrue(PortableSettings.shouldShowFirstRunImport(freshPortable));
+
+        // Existing user preference without first_run_completed indicates an in-place upgrade of an older folder.
+        Files.writeString(freshPortable.resolve("config/settings.properties"), "appearance=dark\n");
+        assertFalse(PortableSettings.shouldShowFirstRunImport(freshPortable));
+
+        // Explicit first_run_completed=false still shows the prompt even when other keys exist.
+        Files.writeString(freshPortable.resolve("config/settings.properties"), "appearance=dark\nfirst_run_completed=false\n");
+        assertTrue(PortableSettings.shouldShowFirstRunImport(freshPortable));
+
         Files.writeString(freshPortable.resolve("config/settings.properties"), "first_run_completed=true\n");
         assertFalse(PortableSettings.shouldShowFirstRunImport(freshPortable));
 

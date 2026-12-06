@@ -138,7 +138,16 @@ public final class PortableSettings {
         } catch (IllegalArgumentException invalid) {
             return false;
         }
-        return "false".equalsIgnoreCase(props.getProperty(FIRST_RUN_COMPLETED, "").strip());
+        String completed = props.getProperty(FIRST_RUN_COMPLETED);
+        if (completed != null && !completed.isBlank()) {
+            return "false".equalsIgnoreCase(completed.strip());
+        }
+        for (String key : props.stringPropertyNames()) {
+            if (!LAST_UPDATE_CHECK_EPOCH_MS.equals(key)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public void markFirstRunCompleted() throws IOException {

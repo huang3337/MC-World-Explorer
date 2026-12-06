@@ -111,6 +111,15 @@ class SceneExportDialogValidationTest {
         assertTrue(SceneExportDialog.describeGranularityHint(SceneExportFormat.GLTF, ExportGranularity.PER_BLOCK_TYPE)
                 .contains("种类"));
 
+        assertTrue(SceneExportDialog.describeFullBlockWarning(SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE).isEmpty());
+        assertTrue(SceneExportDialog.describeFullBlockWarning(SceneExportFormat.GLB, ExportGranularity.PER_BLOCK_TYPE).isEmpty());
+        assertTrue(SceneExportDialog.describeFullBlockWarning(SceneExportFormat.WAVEFRONT_OBJ, ExportGranularity.PER_BLOCK_NODES).isEmpty());
+        assertTrue(SceneExportDialog.describeFullBlockWarning(SceneExportFormat.WAVEFRONT_OBJ, ExportGranularity.PER_BLOCK_INSTANCED).isEmpty());
+        String nodesWarn = SceneExportDialog.describeFullBlockWarning(SceneExportFormat.GLB, ExportGranularity.PER_BLOCK_NODES);
+        assertTrue(nodesWarn.contains("100,000") && nodesWarn.contains("AABB") && nodesWarn.contains("最低 Y"));
+        String instWarn = SceneExportDialog.describeFullBlockWarning(SceneExportFormat.GLTF, ExportGranularity.PER_BLOCK_INSTANCED);
+        assertTrue(instWarn.contains("250,000") && instWarn.contains("AABB") && instWarn.contains("最低 Y"));
+
         SceneExportOptions objOptions = SceneExportDialog.buildValidatedOptions(
                 SceneExportFormat.WAVEFRONT_OBJ,
                 ExportGranularity.PER_BLOCK_NODES,
