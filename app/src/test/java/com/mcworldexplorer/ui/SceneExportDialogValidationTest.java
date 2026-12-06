@@ -1,10 +1,12 @@
 package com.mcworldexplorer.ui;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mcworldexplorer.preview.PreviewExporter;
 import com.mcworldexplorer.preview.WorldDimension;
 import com.mcworldexplorer.sdk.ExportGranularity;
+import com.mcworldexplorer.sdk.ExportMaterialProfile;
 import com.mcworldexplorer.sdk.ExportOriginMode;
 import com.mcworldexplorer.sdk.ExportTextureMode;
 import com.mcworldexplorer.sdk.SceneExportFormat;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +46,23 @@ class SceneExportDialogValidationTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void formatHeaderTextIncludesBothChunkAndBlockCoordinateRanges() {
+        String header = SceneExportDialog.formatHeaderText(
+                "山隅闲庭",
+                "主世界",
+                ChunkRectangle.target(-5, -9, -3, -7));
+        assertTrue(header.contains("3 × 3 区块"));
+        assertTrue(header.contains("区块 X -5..-3, Z -9..-7"));
+        assertTrue(header.contains("方块 X -80..-33, Z -144..-97"));
+
+        String extreme = SceneExportDialog.formatHeaderText(
+                "FarWorld",
+                "主世界",
+                ChunkRectangle.target(-1_875_000, -1_875_000, -1_875_000, -1_875_000));
+        assertTrue(extreme.contains("方块 X -30000000..-29999985, Z -30000000..-29999985"));
+    }
 
     @Test
     void defaultBaseNameSanitizesInvalidCharsFallbacksChineseAndBoundsLength() {
@@ -473,6 +493,333 @@ class SceneExportDialogValidationTest {
         assertFalse(SceneExportDialog.matchesDialogContext(
                 rect, jarA, instA, defaultFingerprint,
                 rect, jarA, instA, emptyFingerprint));
+    }
+
+    @Test
+    void validatesBlockAabbRangeParsingLongCoordsAndChunkIntersection() throws Exception {
+        // When limitBlockBox is false, invalid X/Y/Z text is ignored and all bounds remain empty.
+        SceneExportOptions disabled = SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB,
+                ExportGranularity.PER_BLOCK_NODES,
+                ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS,
+                ExportMaterialProfile.STANDARD,
+                "3.0",
+                true, false, true, false, false, false, "",
+                false, "bad_x", "999999999999999999999", "bad_y", "99999999999", "bad_z", "");
+        assertTrue(disabled.minX().isEmpty());
+        assertTrue(disabled.maxX().isEmpty());
+        assertTrue(disabled.minY().isEmpty());
+        assertTrue(disabled.maxY().isEmpty());
+        assertTrue(disabled.minZ().isEmpty());
+        assertTrue(disabled.maxZ().isEmpty());
+
+        // Double-sided large long X/Z coordinates and Y bounds
+        SceneExportOptions fullBox = SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB,
+                ExportGranularity.PER_BLOCK_TYPE,
+                ExportOriginMode.ANCHOR,
+                ExportTextureMode.BAKED_ATLAS,
+                ExportMaterialProfile.STANDARD,
+                null,
+                true, false, true, false, false, false, "",
+                true, " -10000000 ", " 10000000 ", " -64 ", " 320 ", " -20000000 ", " 20000000 ");
+        assertEquals(-10_000_000L, fullBox.minX().orElseThrow());
+        assertEquals(10_000_000L, fullBox.maxX().orElseThrow());
+        assertEquals(-64, fullBox.minY().orElseThrow());
+        assertEquals(320, fullBox.maxY().orElseThrow());
+        assertEquals(-20_000_000L, fullBox.minZ().orElseThrow());
+        assertEquals(20_000_000L, fullBox.maxZ().orElseThrow());
+
+        // Single-sided X/Z bounds
+        SceneExportOptions singleSided = SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLTF,
+                ExportGranularity.MERGED_SURFACE,
+                ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS,
+                ExportMaterialProfile.STANDARD,
+                null,
+                false, false, true, false, false, false, "",
+                true, "5", "  ", "", "", "", "42");
+        assertEquals(5L, singleSided.minX().orElseThrow());
+        assertTrue(singleSided.maxX().isEmpty());
+        assertTrue(singleSided.minY().isEmpty());
+        assertTrue(singleSided.maxY().isEmpty());
+        assertTrue(singleSided.minZ().isEmpty());
+        assertEquals(42L, singleSided.maxZ().orElseThrow());
+
+        // Reject all-empty, non-integer, overflow, and min > max on any axis
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, null,
+                false, false, true, false, false, false, "",
+                true, " ", "", "", " ", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, null,
+                false, false, true, false, false, false, "",
+                true, "bad_x", "", "", "", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, null,
+                false, false, true, false, false, false, "",
+                true, "", "99999999999999999999", "", "", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, null,
+                false, false, true, false, false, false, "",
+                true, "", "", "3000000000", "", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, null,
+                false, false, true, false, false, false, "",
+                true, "10", "9", "", "", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, null,
+                false, false, true, false, false, false, "",
+                true, "", "", "80", "79", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, null,
+                false, false, true, false, false, false, "",
+                true, "", "", "", "", "100", "99"));
+
+        // Reject block AABB disjoint from selected ChunkRectangle [0..1, 0..1] -> [0..31, 0..31]
+        Path worldDir = Files.createDirectories(tempDir.resolve("saves").resolve("aabb_world"));
+        Path outDir = tempDir.resolve("aabb_out");
+        ChunkRectangle area = ChunkRectangle.target(0, 0, 1, 1);
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.validateAndBuildPlan(
+                worldDir, area, outDir.toString(), "disjoint_x",
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, "3.0",
+                true, false, true, false, false, false, "",
+                true, "32", "40", "64", "70", "0", "10"));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.validateAndBuildPlan(
+                worldDir, area, outDir.toString(), "disjoint_z",
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, "3.0",
+                true, false, true, false, false, false, "",
+                true, "0", "10", "64", "70", "-16", "-1"));
+
+        SceneExportDialog.ValidatedExportPlan intersecting = SceneExportDialog.validateAndBuildPlan(
+                worldDir, area, outDir.toString(), "overlap",
+                SceneExportFormat.GLB, ExportGranularity.MERGED_SURFACE, ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS, ExportMaterialProfile.STANDARD, "3.0",
+                true, false, true, false, false, false, "",
+                true, "15", "16", "64", "70", "15", "16");
+        assertEquals(15L, intersecting.options().minX().orElseThrow());
+        assertEquals(16L, intersecting.options().maxX().orElseThrow());
+        assertEquals(15L, intersecting.options().minZ().orElseThrow());
+        assertEquals(16L, intersecting.options().maxZ().orElseThrow());
+    }
+
+    @Test
+    void validatesMaterialProfileEmissiveStrengthAndObjDowngrade() {
+        assertEquals(ExportMaterialProfile.STANDARD,
+                SceneExportDialog.effectiveMaterialProfile(SceneExportFormat.WAVEFRONT_OBJ, ExportMaterialProfile.ENHANCED_PBR));
+        assertEquals(ExportMaterialProfile.ENHANCED_PBR,
+                SceneExportDialog.effectiveMaterialProfile(SceneExportFormat.GLB, ExportMaterialProfile.ENHANCED_PBR));
+        assertEquals(ExportMaterialProfile.STANDARD,
+                SceneExportDialog.effectiveMaterialProfile(SceneExportFormat.GLTF, null));
+
+        String nodesHint = SceneExportDialog.describeGranularityHint(SceneExportFormat.GLB, ExportGranularity.PER_BLOCK_NODES);
+        assertTrue(nodesHint.contains("AABB"));
+        assertTrue(nodesHint.contains("100,000"));
+
+        for (String valid : List.of("0", "3.0", "100.0")) {
+            SceneExportOptions opts = SceneExportDialog.buildValidatedOptions(
+                    SceneExportFormat.GLB,
+                    ExportGranularity.PER_BLOCK_TYPE,
+                    ExportOriginMode.CENTERED,
+                    ExportTextureMode.BAKED_ATLAS,
+                    ExportMaterialProfile.ENHANCED_PBR,
+                    valid,
+                    false, false, true, false, false, false, "",
+                    false, null, null, null, null, null, null);
+            assertEquals(ExportMaterialProfile.ENHANCED_PBR, opts.materialProfile());
+            assertEquals(Double.parseDouble(valid), opts.emissiveStrength(), 1e-9);
+        }
+
+        for (String invalid : List.of("", " ", "-0.1", "100.1", "NaN", "Infinity", "abc")) {
+            assertThrows(IllegalArgumentException.class, () -> SceneExportDialog.buildValidatedOptions(
+                    SceneExportFormat.GLB,
+                    ExportGranularity.MERGED_SURFACE,
+                    ExportOriginMode.CENTERED,
+                    ExportTextureMode.BAKED_ATLAS,
+                    ExportMaterialProfile.ENHANCED_PBR,
+                    invalid,
+                    false, false, true, false, false, false, "",
+                    false, null, null, null, null, null, null));
+        }
+
+        // WAVEFRONT_OBJ forces STANDARD and ignores invalid emissiveStrength text
+        SceneExportOptions objDowngraded = SceneExportDialog.buildValidatedOptions(
+                SceneExportFormat.WAVEFRONT_OBJ,
+                ExportGranularity.PER_BLOCK_NODES,
+                ExportOriginMode.CENTERED,
+                ExportTextureMode.SEPARATE_TEXTURES,
+                ExportMaterialProfile.ENHANCED_PBR,
+                "not_a_number",
+                false, false, true, false, false, false, "",
+                false, null, null, null, null, null, null);
+        assertEquals(ExportMaterialProfile.STANDARD, objDowngraded.materialProfile());
+        assertEquals(SceneExportOptions.DEFAULT_EMISSIVE_STRENGTH, objDowngraded.emissiveStrength(), 1e-9);
+    }
+
+    @Test
+    void executeExportSupportsLocalBlockAabbAndEnhancedPbrWithoutModifyingWorld() throws Exception {
+        Path worldDir = createAabbPbrWorld(tempDir.resolve("saves").resolve("aabb_pbr_world"));
+        Map<Path, String> beforeDigests = snapshotFileDigests(worldDir);
+        ChunkRectangle target = ChunkRectangle.target(0, 0, 0, 0);
+
+        Path outDir = tempDir.resolve("exports_aabb_pbr");
+        SceneExportDialog.ValidatedExportPlan plan = SceneExportDialog.validateAndBuildPlan(
+                worldDir,
+                target,
+                outDir.toString(),
+                "local_pbr_box",
+                SceneExportFormat.GLB,
+                ExportGranularity.MERGED_SURFACE,
+                ExportOriginMode.CENTERED,
+                ExportTextureMode.BAKED_ATLAS,
+                ExportMaterialProfile.ENHANCED_PBR,
+                "4.0",
+                true,
+                false,
+                true,
+                false,
+                false,
+                false,
+                "",
+                true,
+                "3",
+                "5",
+                "64",
+                "65",
+                "3",
+                "5");
+
+        SceneExportResult result = SceneExportDialog.executeExport(
+                worldDir,
+                WorldDimension.OVERWORLD_ID,
+                target,
+                null,
+                "1.21.1",
+                null,
+                ModelRuleRegistry.defaults(),
+                plan,
+                CancellationSignal.NONE,
+                SceneExportProgress.NONE);
+        assertTrue(Files.isRegularFile(result.primaryFile()));
+
+        JsonObject meta = JsonParser.parseString(
+                Files.readString(result.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject optsJson = meta.getAsJsonObject("options");
+        assertEquals(3L, optsJson.get("minX").getAsLong());
+        assertEquals(5L, optsJson.get("maxX").getAsLong());
+        assertEquals(64, optsJson.get("minY").getAsInt());
+        assertEquals(65, optsJson.get("maxY").getAsInt());
+        assertEquals(3L, optsJson.get("minZ").getAsLong());
+        assertEquals(5L, optsJson.get("maxZ").getAsLong());
+        assertEquals("ENHANCED_PBR", optsJson.get("materialProfile").getAsString());
+        assertEquals(4.0, optsJson.get("emissiveStrength").getAsDouble(), 1e-9);
+        assertTrue(meta.getAsJsonObject("statistics").get("emissiveMaterialCount").getAsInt() >= 1);
+
+        byte[] glbBytes = Files.readAllBytes(result.primaryFile());
+        ByteBuffer buf = ByteBuffer.wrap(glbBytes).order(ByteOrder.LITTLE_ENDIAN);
+        buf.position(12);
+        int jsonLen = buf.getInt();
+        assertEquals(0x4E4F534A, buf.getInt());
+        byte[] jsonBytes = new byte[jsonLen];
+        buf.get(jsonBytes);
+        JsonObject gltf = JsonParser.parseString(new String(jsonBytes, StandardCharsets.UTF_8)).getAsJsonObject();
+
+        assertFalse(gltf.has("extensionsRequired"));
+        boolean hasEmissiveStrengthExt = false;
+        for (JsonElement el : gltf.getAsJsonArray("extensionsUsed")) {
+            if ("KHR_materials_emissive_strength".equals(el.getAsString())) {
+                hasEmissiveStrengthExt = true;
+            }
+        }
+        assertTrue(hasEmissiveStrengthExt);
+
+        boolean sawEmissiveMaterial = false;
+        for (JsonElement matEl : gltf.getAsJsonArray("materials")) {
+            JsonObject mat = matEl.getAsJsonObject();
+            if (mat.has("emissiveFactor")) {
+                sawEmissiveMaterial = true;
+                assertEquals(4.0,
+                        mat.getAsJsonObject("extensions")
+                                .getAsJsonObject("KHR_materials_emissive_strength")
+                                .get("emissiveStrength")
+                                .getAsDouble(),
+                        1e-9);
+            }
+        }
+        assertTrue(sawEmissiveMaterial);
+        assertEquals(beforeDigests, snapshotFileDigests(worldDir));
+    }
+
+    private static Path createAabbPbrWorld(Path worldDir) throws IOException {
+        Files.createDirectories(worldDir.resolve("region"));
+        CompoundBinaryTag version = CompoundBinaryTag.builder()
+                .putString("Name", "1.21.1")
+                .putInt("Id", 3955)
+                .build();
+        CompoundBinaryTag data = CompoundBinaryTag.builder()
+                .putString("LevelName", "AABB PBR Test World")
+                .putInt("GameType", 1)
+                .putInt("SpawnX", 4)
+                .putInt("SpawnY", 80)
+                .putInt("SpawnZ", 4)
+                .putLong("LastPlayed", 1_700_000_000_000L)
+                .put("Version", version)
+                .build();
+        CompoundBinaryTag root = CompoundBinaryTag.builder().put("Data", data).build();
+        BinaryTagIO.writer().write(root, worldDir.resolve("level.dat"), BinaryTagIO.Compression.GZIP);
+
+        List<String> paletteNames = List.of("minecraft:air", "minecraft:stone", "minecraft:iron_block", "minecraft:glowstone");
+        var palette = ListBinaryTag.builder(BinaryTagTypes.COMPOUND);
+        for (String name : paletteNames) {
+            palette.add(CompoundBinaryTag.builder().putString("Name", name).build());
+        }
+        long[] packed = new long[256];
+        // Center box X=3..5, Y=64..65, Z=3..5 plus exterior distractor blocks at X=12,Z=12
+        setPackedBlock(packed, 3, 0, 3, 1);
+        setPackedBlock(packed, 4, 0, 4, 2);
+        setPackedBlock(packed, 4, 1, 4, 3);
+        setPackedBlock(packed, 5, 0, 5, 1);
+        setPackedBlock(packed, 12, 0, 12, 3);
+        setPackedBlock(packed, 12, 4, 12, 2);
+
+        var section = CompoundBinaryTag.builder()
+                .putInt("Y", 4)
+                .put("block_states", CompoundBinaryTag.builder()
+                        .put("palette", palette.build())
+                        .putLongArray("data", packed)
+                        .build())
+                .build();
+        var chunkRoot = CompoundBinaryTag.builder()
+                .put("sections", ListBinaryTag.builder(BinaryTagTypes.COMPOUND).add(section).build())
+                .build();
+        var payloadOut = new ByteArrayOutputStream();
+        BinaryTagIO.writer().write(chunkRoot, payloadOut, BinaryTagIO.Compression.NONE);
+        byte[] payload = payloadOut.toByteArray();
+        ByteBuffer regionBytes = ByteBuffer.allocate(3 * 4096);
+        regionBytes.putInt(0, (2 << 8) | 1);
+        regionBytes.putInt(4096, 1);
+        regionBytes.position(2 * 4096);
+        regionBytes.putInt(payload.length + 1).put((byte) 3).put(payload);
+        Files.write(worldDir.resolve("region").resolve("r.0.0.mca"), regionBytes.array());
+        return worldDir;
+    }
+
+    private static void setPackedBlock(long[] packed, int lx, int ly, int lz, int paletteIdx) {
+        int idx = ly * 256 + lz * 16 + lx;
+        int slot = idx / 16;
+        int shift = (idx % 16) * 4;
+        packed[slot] = (packed[slot] & ~(0xFL << shift)) | ((long) paletteIdx << shift);
     }
 
     private static Path createMultiLayerWorld(Path worldDir) throws IOException {

@@ -15,15 +15,35 @@ public record MeshBatch(
         boolean shaded,
         int[] vertexRgb,
         float[] overlayTextureCoordinates,
-        int[] overlayRgb) {
+        int[] overlayRgb,
+        int emissionLevel,
+        float metallicFactor,
+        float roughnessFactor) {
     public MeshBatch(RenderLayer layer, int rgb, float alpha, int blockCount, float[] positions, float[] normals, int[] indices) {
-        this(layer, rgb, alpha, blockCount, positions, normals, indices, new float[0], true, new int[0], new float[0], new int[0]);
+        this(layer, rgb, alpha, blockCount, positions, normals, indices, new float[0], true, new int[0], new float[0], new int[0], 0, 0.0f, 1.0f);
     }
     public MeshBatch(RenderLayer layer, int rgb, float alpha, int blockCount, float[] positions, float[] normals, int[] indices, float[] uv) {
-        this(layer, rgb, alpha, blockCount, positions, normals, indices, uv, true, new int[0], new float[0], new int[0]);
+        this(layer, rgb, alpha, blockCount, positions, normals, indices, uv, true, new int[0], new float[0], new int[0], 0, 0.0f, 1.0f);
     }
     public MeshBatch(RenderLayer layer, int rgb, float alpha, int blockCount, float[] positions, float[] normals, int[] indices, float[] textureCoordinates, boolean shaded) {
-        this(layer, rgb, alpha, blockCount, positions, normals, indices, textureCoordinates, shaded, new int[0], new float[0], new int[0]);
+        this(layer, rgb, alpha, blockCount, positions, normals, indices, textureCoordinates, shaded, new int[0], new float[0], new int[0], 0, 0.0f, 1.0f);
+    }
+    public MeshBatch(
+            RenderLayer layer,
+            int rgb,
+            float alpha,
+            int blockCount,
+            float[] positions,
+            float[] normals,
+            int[] indices,
+            float[] textureCoordinates,
+            boolean shaded,
+            int[] vertexRgb,
+            float[] overlayTextureCoordinates,
+            int[] overlayRgb) {
+        this(layer, rgb, alpha, blockCount, positions, normals, indices,
+                textureCoordinates, shaded, vertexRgb, overlayTextureCoordinates, overlayRgb,
+                0, 0.0f, 1.0f);
     }
     public MeshBatch {
         Objects.requireNonNull(layer, "layer");
@@ -47,6 +67,15 @@ public record MeshBatch(
         }
         if (blockCount < 0) {
             throw new IllegalArgumentException("blockCount must not be negative");
+        }
+        if (emissionLevel < 0 || emissionLevel > 15) {
+            throw new IllegalArgumentException("emissionLevel must be between 0 and 15");
+        }
+        if (!Float.isFinite(metallicFactor) || metallicFactor < 0.0f || metallicFactor > 1.0f) {
+            throw new IllegalArgumentException("metallicFactor must be between 0 and 1");
+        }
+        if (!Float.isFinite(roughnessFactor) || roughnessFactor < 0.0f || roughnessFactor > 1.0f) {
+            throw new IllegalArgumentException("roughnessFactor must be between 0 and 1");
         }
         if (positions.length % 3 != 0 || normals.length != positions.length
                 || indices.length % 3 != 0) {

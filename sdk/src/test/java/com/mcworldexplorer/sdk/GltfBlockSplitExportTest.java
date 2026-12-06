@@ -543,6 +543,134 @@ class GltfBlockSplitExportTest {
         }
     }
 
+    @Test
+    void crossChunkBlockBoxClipsPerBlockNodesAndTypeAndBypassesOverLimit() throws Exception {
+        // Build cross-chunk 4x3x3 structure spanning X=[14..17], Y=[64..66], Z=[7..9]:
+        // inner core X=[15..16], Y=[64..66], Z=[7..9] has 16 stones + 2 diamond_blocks at (15,65,8) and (16,65,8).
+        Path worldDir = tempDir.resolve("cross_aabb_split_world");
+        Files.createDirectories(worldDir.resolve("region"));
+        writeLevelDat(worldDir, "Cross AABB Split World");
+        Path region = worldDir.resolve("region/r.0.0.mca");
+
+        Map<Integer, Map.Entry<String, Map<String, String>>> c0 = new LinkedHashMap<>();
+        Map<Integer, Map.Entry<String, Map<String, String>>> c1 = new LinkedHashMap<>();
+        for (int y = 0; y <= 2; y++) {
+            for (int z = 7; z <= 9; z++) {
+                for (int wx = 14; wx <= 17; wx++) {
+                    String id = (y == 1 && z == 8 && (wx == 15 || wx == 16))
+                            ? "minecraft:diamond_block"
+                            : "minecraft:stone";
+                    if (wx < 16) {
+                        c0.put(blockIndex(wx, y, z), Map.entry(id, Map.of()));
+                    } else {
+                        c1.put(blockIndex(wx - 16, y, z), Map.entry(id, Map.of()));
+                    }
+                }
+            }
+        }
+        c0.put(blockIndex(2, 0, 2), Map.entry("minecraft:oak_stairs", Map.of("facing", "north")));
+        writeBlocksInSection(region, 0, 0, 0, 0, 4, "fixture:plains_like", c0);
+        writeBlocksInSection(region, 1, 0, 1, 0, 4, "fixture:plains_like", c1);
+        writeBlocksInSection(region, 2, 0, 2, 0, 4, "fixture:plains_like",
+                Map.of(blockIndex(5, 0, 5), Map.entry("minecraft:glass", Map.of())));
+
+        Path instanceDir = tempDir.resolve("cross_aabb_instance");
+        Files.createDirectories(instanceDir);
+        Path clientJar = createSplitClientJar(instanceDir.resolve("client-1.20.4.jar"));
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        // Select chunks (0,0)..(2,0); clip strictly to X=[15..16], Y=[64..66], Z=[7..9] (chunk (2,0) is outside box)
+        SceneBuildRequest req = SceneBuildRequest.builder(ChunkRectangle.target(0, 0, 2, 0))
+                .clientJar(clientJar, "1.20.4")
+                .instanceDirectory(instanceDir)
+                .build();
+
+        // 1. PER_BLOCK_NODES exports exactly 18 blocks inside [15..16]x[64..66]x[7..9] and preserves full 6 faces on diamond_block
+        SceneExportOptions nodesOpts = SceneExportOptions.builder()
+                .granularity(ExportGranularity.PER_BLOCK_NODES)
+                .blockBox(15L, 64, 7L, 16L, 66, 9L)
+                .writeMetadataSidecar(true)
+                .build();
+        SceneExportResult nodesRes = world.exportScene(
+                req, tempDir.resolve("cross_nodes_out"), "cross_nodes", GltfSceneExporter.glb(), nodesOpts);
+        ParsedGltf nodesGltf = parseGlb(Files.readAllBytes(nodesRes.primaryFile()));
+        verifyGltfCoreCompliance(nodesGltf.json(), nodesGltf.bin(), false);
+        Map<String, List<JsonObject>> nodesById = verifyBlockNodesHierarchy(nodesGltf.json(), 18, 2);
+        assertEquals(16, nodesById.get("minecraft:stone").size());
+        assertEquals(2, nodesById.get("minecraft:diamond_block").size());
+        for (List<JsonObject> children : nodesById.values()) {
+            for (JsonObject child : children) {
+                List<Long> wp = readLongList(child.getAsJsonObject("extras").getAsJsonArray("worldPosition"));
+                assertTrue(wp.get(0) >= 15L && wp.get(0) <= 16L);
+                assertTrue(wp.get(1) >= 64L && wp.get(1) <= 66L);
+                assertTrue(wp.get(2) >= 7L && wp.get(2) <= 9L);
+            }
+        }
+        JsonObject diamondMesh = nodesGltf.json().getAsJsonArray("meshes")
+                .get(nodesById.get("minecraft:diamond_block").getFirst().get("mesh").getAsInt()).getAsJsonObject();
+        assertEquals(24, nodesGltf.json().getAsJsonArray("accessors")
+                .get(diamondMesh.getAsJsonArray("primitives").get(0).getAsJsonObject()
+                        .getAsJsonObject("attributes").get("POSITION").getAsInt())
+                .getAsJsonObject().get("count").getAsInt());
+
+        JsonObject nodesMeta = JsonParser.parseString(
+                Files.readString(nodesRes.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(2, nodesMeta.getAsJsonObject("selection").get("chunkCount").getAsInt());
+        JsonObject nodesMetaOpts = nodesMeta.getAsJsonObject("options");
+        assertEquals(15L, nodesMetaOpts.get("minX").getAsLong());
+        assertEquals(16L, nodesMetaOpts.get("maxX").getAsLong());
+        assertEquals(64, nodesMetaOpts.get("minY").getAsInt());
+        assertEquals(66, nodesMetaOpts.get("maxY").getAsInt());
+        assertEquals(7L, nodesMetaOpts.get("minZ").getAsLong());
+        assertEquals(9L, nodesMetaOpts.get("maxZ").getAsLong());
+
+        // 2. PER_BLOCK_TYPE matches MERGED_SURFACE face counts for both uncapped and capped X/Z cut boundaries
+        for (boolean cap : new boolean[]{false, true}) {
+            SceneExportOptions typeOpts = SceneExportOptions.builder()
+                    .granularity(ExportGranularity.PER_BLOCK_TYPE)
+                    .blockBox(15L, 64, 7L, 16L, 66, 9L)
+                    .capSelectionBoundaries(cap)
+                    .build();
+            SceneExportOptions mergedOpts = SceneExportOptions.builder()
+                    .granularity(ExportGranularity.MERGED_SURFACE)
+                    .blockBox(15L, 64, 7L, 16L, 66, 9L)
+                    .capSelectionBoundaries(cap)
+                    .build();
+            SceneExportResult typeRes = world.exportScene(
+                    req, tempDir.resolve("cross_type_" + cap), "cross_type", GltfSceneExporter.glb(), typeOpts);
+            SceneExportResult mergedRes = world.exportScene(
+                    req, tempDir.resolve("cross_merged_" + cap), "cross_merged", GltfSceneExporter.glb(), mergedOpts);
+            assertEquals(mergedRes.faceCount(), typeRes.faceCount(),
+                    "PER_BLOCK_TYPE must match MERGED_SURFACE face count for capSelectionBoundaries=" + cap);
+            // Notice: X=14 and X=17 outside stones occlude X=15 west (9 faces) and X=16 east (9 faces) when uncapped.
+            // With capSelectionBoundaries(true), those 18 block faces (= 36 triangles) are sealed back on!
+            if (!cap) {
+                assertEquals(24 * 2, typeRes.faceCount()); // (3*2*2 top/bottom + 3*2*2 north/south) = 24 block faces = 48 tris
+            } else {
+                assertEquals((24 + 18) * 2, typeRes.faceCount()); // + 18 X cut faces = 42 block faces = 84 tris
+            }
+        }
+
+        // 3. Over-limit world (> 100,000 blocks) succeeds when cropped via cross-chunk blockBox to small 4x4x4 building (64 blocks)
+        Path hugeWorldDir = tempDir.resolve("huge_aabb_nodes_world");
+        Files.createDirectories(hugeWorldDir.resolve("region"));
+        writeLevelDat(hugeWorldDir, "Huge AABB Nodes World");
+        Path hugeRegion = hugeWorldDir.resolve("region/r.0.0.mca");
+        writeUniformSectionsChunk(hugeRegion, 0, 0, "minecraft:stone", 0, 12);
+        writeUniformSectionsChunk(hugeRegion, 1, 0, "minecraft:stone", 0, 12);
+
+        McWorld hugeWorld = WorldExplorerSdk.openWorld(hugeWorldDir);
+        SceneBuildRequest hugeReq = SceneBuildRequest.builder(ChunkRectangle.target(0, 0, 1, 0)).build();
+        SceneExportOptions smallBoxOpts = SceneExportOptions.builder()
+                .granularity(ExportGranularity.PER_BLOCK_NODES)
+                .blockBox(14L, 0, 7L, 17L, 3, 10L)
+                .writeMetadataSidecar(true)
+                .build();
+        SceneExportResult smallBoxRes = hugeWorld.exportScene(
+                hugeReq, tempDir.resolve("huge_cropped_nodes"), "cropped_small", GltfSceneExporter.glb(), smallBoxOpts);
+        ParsedGltf smallBoxGltf = parseGlb(Files.readAllBytes(smallBoxRes.primaryFile()));
+        verifyBlockNodesHierarchy(smallBoxGltf.json(), 64, 1);
+    }
+
     private static void assertExpectedNodesBaseTranslation(
             ExportOriginMode mode,
             long anchorX,

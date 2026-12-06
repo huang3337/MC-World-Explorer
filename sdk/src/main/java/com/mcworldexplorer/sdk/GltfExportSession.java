@@ -109,6 +109,8 @@ final class GltfExportSession implements AutoCloseable {
 
     private boolean usesUnlitExtension;
     private boolean usesGpuInstancingExtension;
+    private boolean usesEmissiveStrengthExtension;
+    private int emissiveMaterialCount;
     private int prototypeMeshCount;
     private int totalVertices;
     private int totalFaces;
@@ -537,7 +539,8 @@ final class GltfExportSession implements AutoCloseable {
                     materials.size(),
                     hasTextures,
                     worldContext,
-                    instancedStats);
+                    instancedStats,
+                    emissiveMaterialCount);
             writtenMetadata = Optional.of(metadataTarget);
         }
 
@@ -577,8 +580,8 @@ final class GltfExportSession implements AutoCloseable {
         boolean uniformColor = isUniformColor(batch);
         int materialRgb = uniformColor ? batch.vertexColor(0) : 0xFFFFFF;
         int alphaMilli = Math.round(batch.alpha() * 1000.0f);
-        int materialIndex = registerMaterial(new MaterialKey(
-                false, -1, batch.layer(), materialRgb, alphaMilli, batch.shaded()));
+        int materialIndex = registerMaterial(materialKeyForBatch(
+                false, -1, batch, materialRgb, alphaMilli));
 
         int posAcc = writeVec3PositionAccessor(positions, vertexCount);
         int normAcc = writeVec3NormalAccessor(normals, vertexCount);
@@ -599,8 +602,8 @@ final class GltfExportSession implements AutoCloseable {
 
     private Map<String, Object> writeBakedAtlasBatch(MeshBatch batch) throws IOException {
         int alphaMilli = Math.round(batch.alpha() * 1000.0f);
-        int materialIndex = registerMaterial(new MaterialKey(
-                true, 0, batch.layer(), 0xFFFFFF, alphaMilli, batch.shaded()));
+        int materialIndex = registerMaterial(materialKeyForBatch(
+                true, 0, batch, 0xFFFFFF, alphaMilli));
 
         boolean hasOverlays = batch.hasOverlays();
         int[] overlayRgb = hasOverlays ? batch.overlayRgb() : null;
@@ -903,8 +906,8 @@ final class GltfExportSession implements AutoCloseable {
             if (pb.vertexCount() == 0 || pb.indexCount() == 0) {
                 continue;
             }
-            int materialIndex = registerMaterial(new MaterialKey(
-                    true, texIdx, batch.layer(), 0xFFFFFF, alphaMilli, batch.shaded()));
+            int materialIndex = registerMaterial(materialKeyForBatch(
+                    true, texIdx, batch, 0xFFFFFF, alphaMilli));
             int vertCount = pb.vertexCount();
             int posAcc = writeVec3PositionAccessor(pb.positions.array(), vertCount);
             int normAcc = writeVec3NormalAccessor(pb.normals.array(), vertCount);
@@ -933,6 +936,45 @@ final class GltfExportSession implements AutoCloseable {
         return true;
     }
 
+    private MaterialKey materialKeyForBatch(
+            boolean textured,
+            int textureIndex,
+            MeshBatch batch,
+            int rgb,
+            int alphaMilli) {
+        if (options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR) {
+            int effectiveEmission = options.emissiveStrength() > 0.0 ? batch.emissionLevel() : 0;
+            // ENHANCED_PBR relies on physically based lighting rather than KHR_materials_unlit;
+            // normalizing shaded=true avoids glowing foliage/water in dark renders and prevents duplicate materials.
+            return new MaterialKey(
+                    textured,
+                    textureIndex,
+                    batch.layer(),
+                    rgb,
+                    alphaMilli,
+                    true,
+                    effectiveEmission,
+                    Math.round(batch.metallicFactor() * 1000.0f),
+                    Math.round(batch.roughnessFactor() * 1000.0f));
+        }
+        return new MaterialKey(
+                textured,
+                textureIndex,
+                batch.layer(),
+                rgb,
+                alphaMilli,
+                batch.shaded(),
+                0,
+                0,
+                1000);
+    }
+
+    private boolean isEmissiveMaterial(MaterialKey key) {
+        return options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR
+                && key.emissionLevel() > 0
+                && options.emissiveStrength() > 0.0;
+    }
+
     private int registerMaterial(MaterialKey key) {
         Integer existing = materialIndices.get(key);
         if (existing != null) {
@@ -941,7 +983,12 @@ final class GltfExportSession implements AutoCloseable {
         int index = materials.size();
         materialIndices.put(key, index);
         materials.add(new MaterialSpec(key));
-        if (!key.shaded()) {
+        if (isEmissiveMaterial(key)) {
+            emissiveMaterialCount++;
+            if (options.emissiveStrength() != 1.0) {
+                usesEmissiveStrengthExtension = true;
+            }
+        } else if (!key.shaded()) {
             usesUnlitExtension = true;
         }
         return index;
@@ -1248,10 +1295,13 @@ final class GltfExportSession implements AutoCloseable {
         asset.put("generator", "MC-World-Explorer-SDK " + WorldExplorerSdk.version());
         root.put("asset", asset);
 
-        if (usesGpuInstancingExtension || usesUnlitExtension) {
-            List<String> extensionsUsed = new ArrayList<>(2);
+        if (usesGpuInstancingExtension || usesEmissiveStrengthExtension || usesUnlitExtension) {
+            List<String> extensionsUsed = new ArrayList<>(3);
             if (usesGpuInstancingExtension) {
                 extensionsUsed.add("EXT_mesh_gpu_instancing");
+            }
+            if (usesEmissiveStrengthExtension) {
+                extensionsUsed.add("KHR_materials_emissive_strength");
             }
             if (usesUnlitExtension) {
                 extensionsUsed.add("KHR_materials_unlit");
@@ -1475,19 +1525,22 @@ final class GltfExportSession implements AutoCloseable {
 
         Map<String, Object> pbr = new LinkedHashMap<>();
         double alpha = key.alphaMilli() / 1000.0;
+        double baseR = 1.0;
+        double baseG = 1.0;
+        double baseB = 1.0;
         if (key.textured()) {
             pbr.put("baseColorFactor", List.of(1.0, 1.0, 1.0, alpha));
             Map<String, Object> baseColorTex = new LinkedHashMap<>();
             baseColorTex.put("index", key.textureIndex());
             pbr.put("baseColorTexture", baseColorTex);
         } else {
-            double r = SRGB_TO_LINEAR[(key.rgb() >>> 16) & 0xFF];
-            double g = SRGB_TO_LINEAR[(key.rgb() >>> 8) & 0xFF];
-            double b = SRGB_TO_LINEAR[key.rgb() & 0xFF];
-            pbr.put("baseColorFactor", List.of(r, g, b, alpha));
+            baseR = SRGB_TO_LINEAR[(key.rgb() >>> 16) & 0xFF];
+            baseG = SRGB_TO_LINEAR[(key.rgb() >>> 8) & 0xFF];
+            baseB = SRGB_TO_LINEAR[key.rgb() & 0xFF];
+            pbr.put("baseColorFactor", List.of(baseR, baseG, baseB, alpha));
         }
-        pbr.put("metallicFactor", 0.0);
-        pbr.put("roughnessFactor", 1.0);
+        pbr.put("metallicFactor", key.metallicMilli() / 1000.0);
+        pbr.put("roughnessFactor", key.roughnessMilli() / 1000.0);
         mat.put("pbrMetallicRoughness", pbr);
 
         switch (key.layer()) {
@@ -1506,7 +1559,24 @@ final class GltfExportSession implements AutoCloseable {
             }
         }
 
-        if (!key.shaded()) {
+        if (isEmissiveMaterial(key)) {
+            double ratio = key.emissionLevel() / 15.0;
+            if (key.textured()) {
+                mat.put("emissiveFactor", List.of(ratio, ratio, ratio));
+                Map<String, Object> emissiveTex = new LinkedHashMap<>();
+                emissiveTex.put("index", key.textureIndex());
+                mat.put("emissiveTexture", emissiveTex);
+            } else {
+                mat.put("emissiveFactor", List.of(baseR * ratio, baseG * ratio, baseB * ratio));
+            }
+            if (options.emissiveStrength() != 1.0) {
+                Map<String, Object> emissiveStrengthExt = new LinkedHashMap<>();
+                emissiveStrengthExt.put("emissiveStrength", options.emissiveStrength());
+                Map<String, Object> extensions = new LinkedHashMap<>();
+                extensions.put("KHR_materials_emissive_strength", emissiveStrengthExt);
+                mat.put("extensions", extensions);
+            }
+        } else if (!key.shaded()) {
             Map<String, Object> extensions = new LinkedHashMap<>();
             extensions.put("KHR_materials_unlit", Map.of());
             mat.put("extensions", extensions);
@@ -1805,19 +1875,40 @@ final class GltfExportSession implements AutoCloseable {
             RenderLayer layer,
             int rgb,
             int alphaMilli,
-            boolean shaded) {
+            boolean shaded,
+            int emissionLevel,
+            int metallicMilli,
+            int roughnessMilli) {
         String materialName() {
             String layerName = layer.name().toLowerCase(Locale.ROOT);
-            String shadeTag = shaded ? "" : "_unlit";
+            String shadeTag = (!shaded && emissionLevel == 0) ? "_unlit" : "";
+            String pbrTag = buildPbrTag();
             if (textured) {
                 return alphaMilli >= 1000
-                        ? "tex" + textureIndex + "_" + layerName + shadeTag
-                        : "tex" + textureIndex + "_" + layerName + "_a" + alphaMilli + shadeTag;
+                        ? "tex" + textureIndex + "_" + layerName + shadeTag + pbrTag
+                        : "tex" + textureIndex + "_" + layerName + "_a" + alphaMilli + shadeTag + pbrTag;
             }
             String hex = String.format(Locale.ROOT, "%06x", rgb & 0xFFFFFF);
             return alphaMilli >= 1000
-                    ? "solid_" + layerName + "_" + hex + shadeTag
-                    : "solid_" + layerName + "_" + hex + "_a" + alphaMilli + shadeTag;
+                    ? "solid_" + layerName + "_" + hex + shadeTag + pbrTag
+                    : "solid_" + layerName + "_" + hex + "_a" + alphaMilli + shadeTag + pbrTag;
+        }
+
+        private String buildPbrTag() {
+            if (emissionLevel == 0 && metallicMilli == 0 && roughnessMilli == 1000) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder();
+            if (emissionLevel > 0) {
+                sb.append("_e").append(emissionLevel);
+            }
+            if (metallicMilli != 0) {
+                sb.append("_m").append(metallicMilli);
+            }
+            if (roughnessMilli != 1000) {
+                sb.append("_r").append(roughnessMilli);
+            }
+            return sb.toString();
         }
     }
 

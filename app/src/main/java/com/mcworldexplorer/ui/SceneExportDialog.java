@@ -3,6 +3,7 @@ package com.mcworldexplorer.ui;
 import com.mcworldexplorer.preview.PreviewExporter;
 import com.mcworldexplorer.preview.WorldDimension;
 import com.mcworldexplorer.sdk.ExportGranularity;
+import com.mcworldexplorer.sdk.ExportMaterialProfile;
 import com.mcworldexplorer.sdk.ExportOriginMode;
 import com.mcworldexplorer.sdk.ExportTextureMode;
 import com.mcworldexplorer.sdk.McWorld;
@@ -78,11 +79,17 @@ final class SceneExportDialog {
     private final Label granularityHint = new Label();
     private final ComboBox<ExportOriginMode> originBox = new ComboBox<>();
     private final ComboBox<ExportTextureMode> textureBox = new ComboBox<>();
-    private final CheckBox capBoundariesCheck = new CheckBox("选区边界封口（封闭四周与 Y 轴上下切面）");
+    private final ComboBox<ExportMaterialProfile> materialProfileBox = new ComboBox<>();
+    private final TextField emissiveStrengthField = new TextField("3.0");
+    private final CheckBox capBoundariesCheck = new CheckBox("选区与裁剪盒边界封口（封闭六面切面）");
     private final CheckBox solidLeavesCheck = new CheckBox("树叶实心化（不透明暗底并剔除内部面）");
-    private final CheckBox limitYRangeCheck = new CheckBox("限制导出高度范围（Y 轴）");
+    private final CheckBox limitBlockBoxCheck = new CheckBox("精确三维方块裁剪范围（AABB）");
+    private final TextField minXField = new TextField();
+    private final TextField maxXField = new TextField();
     private final TextField minYField = new TextField("-64");
     private final TextField maxYField = new TextField("320");
+    private final TextField minZField = new TextField();
+    private final TextField maxZField = new TextField();
     private final CheckBox metadataSidecarCheck = new CheckBox("生成 .export.json 元数据清单");
     private final CheckBox excludeWaterCheck = new CheckBox("剔除水体");
     private final CheckBox excludeBedrockCheck = new CheckBox("剔除基岩");
@@ -172,16 +179,7 @@ final class SceneExportDialog {
         dialog.initModality(Modality.NONE);
         dialog.setResizable(true);
         dialog.setTitle("导出 3D 模型");
-        dialog.setHeaderText(String.format(
-                "%s · %s · %d × %d 区块（X %d..%d, Z %d..%d）",
-                world.getLevelName(),
-                dimension.displayName(),
-                target.width(),
-                target.depth(),
-                target.minX(),
-                target.maxX(),
-                target.minZ(),
-                target.maxZ()));
+        dialog.setHeaderText(formatHeaderText(world.getLevelName(), dimension.displayName(), target));
 
         var pane = dialog.getDialogPane();
         var exportType = new ButtonType("开始导出", ButtonBar.ButtonData.OK_DONE);
@@ -206,6 +204,7 @@ final class SceneExportDialog {
         progressBar.setMaxWidth(Double.MAX_VALUE);
         progressBar.setVisible(false);
         progressBar.managedProperty().bind(progressBar.visibleProperty());
+        progressBar.visibleProperty().addListener((obs, before, after) -> resizeToContent());
 
         statusLabel.setWrapText(true);
         statusLabel.setMinWidth(0);
@@ -213,6 +212,8 @@ final class SceneExportDialog {
         statusLabel.setMinHeight(Region.USE_PREF_SIZE);
         statusLabel.setId("sceneExportStatus");
         statusLabel.textProperty().addListener((obs, before, after) -> resizeToContent());
+        granularityHint.textProperty().addListener((obs, before, after) -> resizeToContent());
+        granularityHint.visibleProperty().addListener((obs, before, after) -> resizeToContent());
 
         root.getChildren().addAll(formBox, progressBar, statusLabel);
         pane.setContent(root);
@@ -363,6 +364,34 @@ final class SceneExportDialog {
             }
         });
 
+        materialProfileBox.setItems(FXCollections.observableArrayList(
+                ExportMaterialProfile.STANDARD,
+                ExportMaterialProfile.ENHANCED_PBR));
+        materialProfileBox.setValue(ExportMaterialProfile.STANDARD);
+        materialProfileBox.setMaxWidth(Double.MAX_VALUE);
+        materialProfileBox.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(ExportMaterialProfile value) {
+                if (value == null) return "";
+                return switch (value) {
+                    case STANDARD -> "标准导出（传统兼容）";
+                    case ENHANCED_PBR -> "增强 PBR 与静态自发光（推荐用于渲染）";
+                };
+            }
+
+            @Override
+            public ExportMaterialProfile fromString(String string) {
+                return null;
+            }
+        });
+
+        emissiveStrengthField.setPromptText("3.0");
+        HBox.setHgrow(emissiveStrengthField, Priority.ALWAYS);
+        Label strengthHint = new Label("0.0–100.0");
+        strengthHint.getStyleClass().add("muted-text");
+        HBox emissiveStrengthRow = new HBox(8, emissiveStrengthField, strengthHint);
+        emissiveStrengthRow.setAlignment(Pos.CENTER_LEFT);
+
         metadataSidecarCheck.setSelected(true);
 
         GridPane grid = new GridPane();
@@ -372,25 +401,40 @@ final class SceneExportDialog {
         GridPane.setHgrow(granularityBox, Priority.ALWAYS);
         GridPane.setHgrow(originBox, Priority.ALWAYS);
         GridPane.setHgrow(textureBox, Priority.ALWAYS);
+        GridPane.setHgrow(materialProfileBox, Priority.ALWAYS);
+        GridPane.setHgrow(emissiveStrengthRow, Priority.ALWAYS);
 
         grid.addRow(0, new Label("导出格式"), formatBox);
         grid.addRow(1, new Label("导出粒度"), granularityBox);
         grid.addRow(2, new Label("坐标原点"), originBox);
         grid.addRow(3, new Label("贴图模式"), textureBox);
+        grid.addRow(4, new Label("材质配置"), materialProfileBox);
+        grid.addRow(5, new Label("自发光强度"), emissiveStrengthRow);
 
-        minYField.setPromptText("留空不限");
-        maxYField.setPromptText("留空不限");
-        HBox.setHgrow(minYField, Priority.ALWAYS);
-        HBox.setHgrow(maxYField, Priority.ALWAYS);
+        minXField.setText(Long.toString((long) target.minX() * 16L));
+        maxXField.setText(Long.toString((long) target.maxX() * 16L + 15L));
+        minZField.setText(Long.toString((long) target.minZ() * 16L));
+        maxZField.setText(Long.toString((long) target.maxZ() * 16L + 15L));
+
+        for (TextField field : new TextField[]{minXField, maxXField, minYField, maxYField, minZField, maxZField}) {
+            field.setPromptText("留空不限");
+            HBox.setHgrow(field, Priority.ALWAYS);
+        }
+        HBox xRangeRow = new HBox(8, new Label("最小 X"), minXField, new Label("最大 X"), maxXField);
+        xRangeRow.setAlignment(Pos.CENTER_LEFT);
         HBox yRangeRow = new HBox(8, new Label("最低 Y"), minYField, new Label("最高 Y"), maxYField);
         yRangeRow.setAlignment(Pos.CENTER_LEFT);
+        HBox zRangeRow = new HBox(8, new Label("最小 Z"), minZField, new Label("最大 Z"), maxZField);
+        zRangeRow.setAlignment(Pos.CENTER_LEFT);
 
         VBox geometryBox = new VBox(6,
                 new Label("几何与元数据"),
                 capBoundariesCheck,
                 solidLeavesCheck,
-                limitYRangeCheck,
+                limitBlockBoxCheck,
+                xRangeRow,
                 yRangeRow,
+                zRangeRow,
                 metadataSidecarCheck);
         geometryBox.getChildren().getFirst().getStyleClass().add("section-caption");
 
@@ -447,14 +491,23 @@ final class SceneExportDialog {
         });
         originBox.valueProperty().addListener((obs, before, after) -> validate());
         textureBox.valueProperty().addListener((obs, before, after) -> validate());
-        capBoundariesCheck.selectedProperty().addListener((obs, before, after) -> validate());
-        solidLeavesCheck.selectedProperty().addListener((obs, before, after) -> validate());
-        limitYRangeCheck.selectedProperty().addListener((obs, before, after) -> {
-            syncYRangeControls();
+        materialProfileBox.valueProperty().addListener((obs, before, after) -> {
+            syncFormatConstraints();
             validate();
         });
+        emissiveStrengthField.textProperty().addListener((obs, before, after) -> validate());
+        capBoundariesCheck.selectedProperty().addListener((obs, before, after) -> validate());
+        solidLeavesCheck.selectedProperty().addListener((obs, before, after) -> validate());
+        limitBlockBoxCheck.selectedProperty().addListener((obs, before, after) -> {
+            syncBlockBoxControls();
+            validate();
+        });
+        minXField.textProperty().addListener((obs, before, after) -> validate());
+        maxXField.textProperty().addListener((obs, before, after) -> validate());
         minYField.textProperty().addListener((obs, before, after) -> validate());
         maxYField.textProperty().addListener((obs, before, after) -> validate());
+        minZField.textProperty().addListener((obs, before, after) -> validate());
+        maxZField.textProperty().addListener((obs, before, after) -> validate());
         metadataSidecarCheck.selectedProperty().addListener((obs, before, after) -> validate());
         excludeWaterCheck.selectedProperty().addListener((obs, before, after) -> validate());
         excludeBedrockCheck.selectedProperty().addListener((obs, before, after) -> validate());
@@ -464,7 +517,7 @@ final class SceneExportDialog {
         baseNameField.textProperty().addListener((obs, before, after) -> validate());
 
         syncFormatConstraints();
-        syncYRangeControls();
+        syncBlockBoxControls();
     }
 
     private void syncFormatConstraints() {
@@ -478,9 +531,13 @@ final class SceneExportDialog {
             if (isObj) {
                 granularityBox.setValue(ExportGranularity.MERGED_SURFACE);
                 textureBox.setValue(ExportTextureMode.BAKED_ATLAS);
+                materialProfileBox.setValue(ExportMaterialProfile.STANDARD);
             }
             granularityBox.setDisable(isObj);
             textureBox.setDisable(isObj);
+            materialProfileBox.setDisable(isObj);
+            boolean enhancedPbr = !isObj && materialProfileBox.getValue() == ExportMaterialProfile.ENHANCED_PBR;
+            emissiveStrengthField.setDisable(!enhancedPbr);
             String hint = describeGranularityHint(format, granularityBox.getValue());
             granularityHint.setText(hint);
             granularityHint.setVisible(!hint.isEmpty());
@@ -490,10 +547,14 @@ final class SceneExportDialog {
         }
     }
 
-    private void syncYRangeControls() {
-        boolean enabled = limitYRangeCheck.isSelected();
+    private void syncBlockBoxControls() {
+        boolean enabled = limitBlockBoxCheck.isSelected();
+        minXField.setDisable(!enabled);
+        maxXField.setDisable(!enabled);
         minYField.setDisable(!enabled);
         maxYField.setDisable(!enabled);
+        minZField.setDisable(!enabled);
+        maxZField.setDisable(!enabled);
     }
 
     private void browseOutputDirectory() {
@@ -518,12 +579,15 @@ final class SceneExportDialog {
         try {
             validatedPlan = validateAndBuildPlan(
                     world.getFolderPath(),
+                    target,
                     outputDirField.getText(),
                     baseNameField.getText(),
                     formatBox.getValue(),
                     granularityBox.getValue(),
                     originBox.getValue(),
                     textureBox.getValue(),
+                    materialProfileBox.getValue(),
+                    emissiveStrengthField.getText(),
                     capBoundariesCheck.isSelected(),
                     solidLeavesCheck.isSelected(),
                     metadataSidecarCheck.isSelected(),
@@ -531,9 +595,13 @@ final class SceneExportDialog {
                     excludeBedrockCheck.isSelected(),
                     excludeInvisibleCheck.isSelected(),
                     customExcludedArea.getText(),
-                    limitYRangeCheck.isSelected(),
+                    limitBlockBoxCheck.isSelected(),
+                    minXField.getText(),
+                    maxXField.getText(),
                     minYField.getText(),
-                    maxYField.getText());
+                    maxYField.getText(),
+                    minZField.getText(),
+                    maxZField.getText());
             String resourceSummary = resourcePath == null
                     ? "简化颜色模式"
                     : "资源包模式 (" + resourcePath.getFileName() + ")";
@@ -669,7 +737,7 @@ final class SceneExportDialog {
         activeCancelFlag = null;
         formBox.setDisable(false);
         syncFormatConstraints();
-        syncYRangeControls();
+        syncBlockBoxControls();
         progressBar.setVisible(false);
         progressBar.setProgress(0);
         cancelButton.setDisable(false);
@@ -781,6 +849,28 @@ final class SceneExportDialog {
             SceneExportOptions options) {
     }
 
+    static String formatHeaderText(String levelName, String dimensionDisplayName, ChunkRectangle target) {
+        Objects.requireNonNull(target, "target");
+        long minBlockX = (long) target.minX() * 16L;
+        long maxBlockX = (long) target.maxX() * 16L + 15L;
+        long minBlockZ = (long) target.minZ() * 16L;
+        long maxBlockZ = (long) target.maxZ() * 16L + 15L;
+        return String.format(
+                "%s · %s · %d × %d 区块（区块 X %d..%d, Z %d..%d｜方块 X %d..%d, Z %d..%d）",
+                levelName,
+                dimensionDisplayName,
+                target.width(),
+                target.depth(),
+                target.minX(),
+                target.maxX(),
+                target.minZ(),
+                target.maxZ(),
+                minBlockX,
+                maxBlockX,
+                minBlockZ,
+                maxBlockZ);
+    }
+
     static String defaultBaseName(String worldName, ChunkRectangle target) {
         Objects.requireNonNull(target, "target");
         String cleaned = worldName == null ? "" : worldName.replaceAll("[^A-Za-z0-9._-]", "_");
@@ -820,6 +910,12 @@ final class SceneExportDialog {
         return format == SceneExportFormat.WAVEFRONT_OBJ ? ExportTextureMode.BAKED_ATLAS : fallback;
     }
 
+    static ExportMaterialProfile effectiveMaterialProfile(SceneExportFormat format, ExportMaterialProfile selected) {
+        Objects.requireNonNull(format, "format");
+        ExportMaterialProfile fallback = selected == null ? ExportMaterialProfile.STANDARD : selected;
+        return format == SceneExportFormat.WAVEFRONT_OBJ ? ExportMaterialProfile.STANDARD : fallback;
+    }
+
     static List<String> parseCustomExcludedBlockIds(String rawInput) {
         if (rawInput == null || rawInput.isBlank()) {
             return List.of();
@@ -835,13 +931,13 @@ final class SceneExportDialog {
 
     static String describeGranularityHint(SceneExportFormat format, ExportGranularity granularity) {
         if (format == SceneExportFormat.WAVEFRONT_OBJ) {
-            return "OBJ 仅支持合并表面与单张图集";
+            return "OBJ 仅支持合并表面、单张图集与标准材质";
         }
         ExportGranularity resolved = granularity == null ? ExportGranularity.MERGED_SURFACE : granularity;
         return switch (resolved) {
             case MERGED_SURFACE -> "按区块合并可见表面并保留邻域剔除，面数最少且内存占用最低。";
             case PER_BLOCK_TYPE -> "按方块种类分节点合批导出，兼顾低面数与按材质/种类批量编辑。";
-            case PER_BLOCK_NODES -> "包含被遮挡内部方块与完整 6 面几何，便于在 Blender 中直接拆件框选；建议勾选 Y 轴高度范围裁剪避开地下岩层，单次上限 100,000 非空气方块。";
+            case PER_BLOCK_NODES -> "包含被遮挡内部方块与完整 6 面几何，便于在 Blender 中直接拆件框选；建议启用精确三维方块裁剪（AABB）避开无关地形与地下岩层，单次上限 100,000 非空气方块。";
             case PER_BLOCK_INSTANCED -> "使用 EXT_mesh_gpu_instancing 实例化扩展导出全量方块，面向引擎批量渲染，单次上限 250,000 非空气方块。";
         };
     }
@@ -890,10 +986,74 @@ final class SceneExportDialog {
             boolean limitYRange,
             String minYText,
             String maxYText) {
+        return buildValidatedOptions(
+                format,
+                granularity,
+                originMode,
+                textureMode,
+                ExportMaterialProfile.STANDARD,
+                null,
+                capSelectionBoundaries,
+                solidLeaves,
+                writeMetadataSidecar,
+                excludeWater,
+                excludeBedrock,
+                excludeInvisible,
+                customExcludedText,
+                limitYRange,
+                null,
+                null,
+                minYText,
+                maxYText,
+                null,
+                null);
+    }
+
+    static SceneExportOptions buildValidatedOptions(
+            SceneExportFormat format,
+            ExportGranularity granularity,
+            ExportOriginMode originMode,
+            ExportTextureMode textureMode,
+            ExportMaterialProfile materialProfile,
+            String emissiveStrengthText,
+            boolean capSelectionBoundaries,
+            boolean solidLeaves,
+            boolean writeMetadataSidecar,
+            boolean excludeWater,
+            boolean excludeBedrock,
+            boolean excludeInvisible,
+            String customExcludedText,
+            boolean limitBlockBox,
+            String minXText,
+            String maxXText,
+            String minYText,
+            String maxYText,
+            String minZText,
+            String maxZText) {
         Objects.requireNonNull(format, "format");
         ExportGranularity resolvedGranularity = effectiveGranularity(format, granularity);
         ExportTextureMode resolvedTextureMode = effectiveTextureMode(format, textureMode);
+        ExportMaterialProfile resolvedMaterialProfile = effectiveMaterialProfile(format, materialProfile);
         ExportOriginMode resolvedOrigin = originMode == null ? ExportOriginMode.CENTERED : originMode;
+
+        double resolvedEmissiveStrength = SceneExportOptions.DEFAULT_EMISSIVE_STRENGTH;
+        if (resolvedMaterialProfile == ExportMaterialProfile.ENHANCED_PBR) {
+            String trimmedStrength = emissiveStrengthText == null ? "" : emissiveStrengthText.trim();
+            if (trimmedStrength.isEmpty()) {
+                throw new IllegalArgumentException("增强 PBR 模式下自发光强度不能为空");
+            }
+            try {
+                resolvedEmissiveStrength = Double.parseDouble(trimmedStrength);
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("自发光强度必须为有效数字");
+            }
+            if (!Double.isFinite(resolvedEmissiveStrength)
+                    || resolvedEmissiveStrength < 0.0
+                    || resolvedEmissiveStrength > SceneExportOptions.MAX_EMISSIVE_STRENGTH) {
+                throw new IllegalArgumentException(
+                        "自发光强度必须在 0.0 到 " + SceneExportOptions.MAX_EMISSIVE_STRENGTH + " 之间");
+            }
+        }
 
         List<String> excluded = new ArrayList<>();
         if (excludeWater) {
@@ -911,47 +1071,67 @@ final class SceneExportDialog {
                 .originMode(resolvedOrigin)
                 .granularity(resolvedGranularity)
                 .textureMode(resolvedTextureMode)
+                .materialProfile(resolvedMaterialProfile)
+                .emissiveStrength(resolvedEmissiveStrength)
                 .capSelectionBoundaries(capSelectionBoundaries)
                 .solidLeaves(solidLeaves)
                 .excludedBlockIds(excluded)
                 .writeMetadataSidecar(writeMetadataSidecar);
 
-        if (limitYRange) {
-            String minTrimmed = minYText == null ? "" : minYText.trim();
-            String maxTrimmed = maxYText == null ? "" : maxYText.trim();
-            if (minTrimmed.isEmpty() && maxTrimmed.isEmpty()) {
-                throw new IllegalArgumentException("启用 Y 轴高度裁剪时，至少填写最低 Y 或最高 Y");
+        if (limitBlockBox) {
+            Long minX = parseOptionalLong(minXText, "最小 X");
+            Long maxX = parseOptionalLong(maxXText, "最大 X");
+            Integer minY = parseOptionalInt(minYText, "最低 Y");
+            Integer maxY = parseOptionalInt(maxYText, "最高 Y");
+            Long minZ = parseOptionalLong(minZText, "最小 Z");
+            Long maxZ = parseOptionalLong(maxZText, "最大 Z");
+            if (minX == null && maxX == null && minY == null && maxY == null && minZ == null && maxZ == null) {
+                throw new IllegalArgumentException("启用精确三维方块裁剪时，至少填写一个坐标边界");
             }
-            Integer minY = null;
-            Integer maxY = null;
-            if (!minTrimmed.isEmpty()) {
-                try {
-                    minY = Integer.parseInt(minTrimmed);
-                } catch (NumberFormatException ex) {
-                    throw new IllegalArgumentException("最低 Y 必须为有效整数");
-                }
-            }
-            if (!maxTrimmed.isEmpty()) {
-                try {
-                    maxY = Integer.parseInt(maxTrimmed);
-                } catch (NumberFormatException ex) {
-                    throw new IllegalArgumentException("最高 Y 必须为有效整数");
-                }
+            if (minX != null && maxX != null && minX > maxX) {
+                throw new IllegalArgumentException("最小 X 不能大于最大 X");
             }
             if (minY != null && maxY != null && minY > maxY) {
                 throw new IllegalArgumentException("最低 Y 不能大于最高 Y");
             }
-            if (minY != null) {
-                builder.minY(minY);
+            if (minZ != null && maxZ != null && minZ > maxZ) {
+                throw new IllegalArgumentException("最小 Z 不能大于最大 Z");
             }
-            if (maxY != null) {
-                builder.maxY(maxY);
-            }
+            if (minX != null) builder.minX(minX);
+            if (maxX != null) builder.maxX(maxX);
+            if (minY != null) builder.minY(minY);
+            if (maxY != null) builder.maxY(maxY);
+            if (minZ != null) builder.minZ(minZ);
+            if (maxZ != null) builder.maxZ(maxZ);
         }
 
         SceneExportOptions options = builder.build();
         SceneExporter.forFormat(format).validateOptions(options);
         return options;
+    }
+
+    private static Long parseOptionalLong(String text, String label) {
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(trimmed);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(label + " 必须为有效整数");
+        }
+    }
+
+    private static Integer parseOptionalInt(String text, String label) {
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(trimmed);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(label + " 必须为有效整数");
+        }
     }
 
     static ValidatedExportPlan validateAndBuildPlan(
@@ -1007,6 +1187,58 @@ final class SceneExportDialog {
             boolean limitYRange,
             String minYText,
             String maxYText) throws IOException {
+        return validateAndBuildPlan(
+                worldFolder,
+                null,
+                outputDirText,
+                baseNameText,
+                format,
+                granularity,
+                originMode,
+                textureMode,
+                ExportMaterialProfile.STANDARD,
+                null,
+                capSelectionBoundaries,
+                solidLeaves,
+                writeMetadataSidecar,
+                excludeWater,
+                excludeBedrock,
+                excludeInvisible,
+                customExcludedText,
+                limitYRange,
+                null,
+                null,
+                minYText,
+                maxYText,
+                null,
+                null);
+    }
+
+    static ValidatedExportPlan validateAndBuildPlan(
+            Path worldFolder,
+            ChunkRectangle target,
+            String outputDirText,
+            String baseNameText,
+            SceneExportFormat format,
+            ExportGranularity granularity,
+            ExportOriginMode originMode,
+            ExportTextureMode textureMode,
+            ExportMaterialProfile materialProfile,
+            String emissiveStrengthText,
+            boolean capSelectionBoundaries,
+            boolean solidLeaves,
+            boolean writeMetadataSidecar,
+            boolean excludeWater,
+            boolean excludeBedrock,
+            boolean excludeInvisible,
+            String customExcludedText,
+            boolean limitBlockBox,
+            String minXText,
+            String maxXText,
+            String minYText,
+            String maxYText,
+            String minZText,
+            String maxZText) throws IOException {
         Objects.requireNonNull(worldFolder, "worldFolder");
         if (outputDirText == null || outputDirText.isBlank()) {
             throw new IllegalArgumentException("输出目录不能为空");
@@ -1021,6 +1253,8 @@ final class SceneExportDialog {
                 granularity,
                 originMode,
                 textureMode,
+                materialProfile,
+                emissiveStrengthText,
                 capSelectionBoundaries,
                 solidLeaves,
                 writeMetadataSidecar,
@@ -1028,9 +1262,21 @@ final class SceneExportDialog {
                 excludeBedrock,
                 excludeInvisible,
                 customExcludedText,
-                limitYRange,
+                limitBlockBox,
+                minXText,
+                maxXText,
                 minYText,
-                maxYText);
+                maxYText,
+                minZText,
+                maxZText);
+        if (target != null && limitBlockBox && !options.toMeshBuildOptions().intersectsChunkRange(target)) {
+            throw new IllegalArgumentException(String.format(
+                    "精确裁剪 X/Z 范围与当前区块选区无交集（选区方块范围为 X %d..%d, Z %d..%d）",
+                    (long) target.minX() * 16L,
+                    (long) target.maxX() * 16L + 15L,
+                    (long) target.minZ() * 16L,
+                    (long) target.maxZ() * 16L + 15L));
+        }
         return new ValidatedExportPlan(outputDir, validBaseName, resolvedFormat, options);
     }
 

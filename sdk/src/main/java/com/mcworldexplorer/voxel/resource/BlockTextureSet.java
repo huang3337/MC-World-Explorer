@@ -38,14 +38,23 @@ public final class BlockTextureSet {
                           List<Float> normal, Direction cullFace, boolean shade,
                           RenderLayer layer, int element, boolean fluid,
                           int tintIndex, int staticRgb,
-                          List<Float> overlayUv, int overlayTintIndex, int overlayStaticRgb) {
+                          List<Float> overlayUv, int overlayTintIndex, int overlayStaticRgb,
+                          int emission) {
         public Surface(Direction direction, List<Float> positions, List<Float> uv, List<Float> normal, Direction cullFace,
                        boolean shade, RenderLayer layer, int element) {
-            this(direction, positions, uv, normal, cullFace, shade, layer, element, false, -1, 0xFFFFFF, List.of(), -1, 0xFFFFFF);
+            this(direction, positions, uv, normal, cullFace, shade, layer, element, false, -1, 0xFFFFFF, List.of(), -1, 0xFFFFFF, 0);
         }
         public Surface(Direction direction, List<Float> positions, List<Float> uv, List<Float> normal, Direction cullFace,
                        boolean shade, RenderLayer layer, int element, boolean fluid) {
-            this(direction, positions, uv, normal, cullFace, shade, layer, element, fluid, -1, 0xFFFFFF, List.of(), -1, 0xFFFFFF);
+            this(direction, positions, uv, normal, cullFace, shade, layer, element, fluid, -1, 0xFFFFFF, List.of(), -1, 0xFFFFFF, 0);
+        }
+        public Surface(Direction direction, List<Float> positions, List<Float> uv,
+                       List<Float> normal, Direction cullFace, boolean shade,
+                       RenderLayer layer, int element, boolean fluid,
+                       int tintIndex, int staticRgb,
+                       List<Float> overlayUv, int overlayTintIndex, int overlayStaticRgb) {
+            this(direction, positions, uv, normal, cullFace, shade, layer, element, fluid,
+                    tintIndex, staticRgb, overlayUv, overlayTintIndex, overlayStaticRgb, 0);
         }
         public Surface {
             positions = List.copyOf(positions);
@@ -54,17 +63,21 @@ public final class BlockTextureSet {
             staticRgb &= 0xFFFFFF;
             overlayUv = List.copyOf(overlayUv);
             overlayStaticRgb &= 0xFFFFFF;
+            if (emission < 0 || emission > 15) {
+                throw new IllegalArgumentException("surface emission must be within 0..15: " + emission);
+            }
         }
         public boolean hasOverlay() { return !overlayUv.isEmpty(); }
         public Surface withFluidGeometry(List<Float> newPositions, List<Float> newUv) {
             return new Surface(direction, newPositions, newUv, normal, cullFace, shade, layer, element, true,
-                    tintIndex, staticRgb, overlayUv, overlayTintIndex, overlayStaticRgb);
+                    tintIndex, staticRgb, overlayUv, overlayTintIndex, overlayStaticRgb, emission);
         }
     }
     private record Pending(ModelGeometry.Quad quad, TextureAtlas.Tile tile, boolean shade,
                            RenderLayer layer, int element, boolean fluid,
                            int tintIndex, int staticRgb,
-                           List<Float> overlayQuadUv, TextureAtlas.Tile overlayTile, int overlayTintIndex, int overlayStaticRgb) { }
+                           List<Float> overlayQuadUv, TextureAtlas.Tile overlayTile, int overlayTintIndex, int overlayStaticRgb,
+                           int emission) { }
     // Mesh preparation needs the target blocks and one adjacent block on each side for occlusion.
     record LocalBounds(int minX, int minZ, int maxX, int maxZ) {
         static LocalBounds forNeighbor(ChunkRectangle target, ChunkCoordinate chunk) {
@@ -76,7 +89,8 @@ public final class BlockTextureSet {
     private record SurfaceKey(List<Float> positions, List<Float> normal, boolean shaded, boolean fluid) { }
     private record Painted(ModelGeometry.Quad quad, ResourceLocation texture, BufferedImage image, boolean shade, int element, String renderType, boolean fluid,
                            int tintIndex, int staticRgb,
-                           List<Float> overlayUv, ResourceLocation overlayTexture, BufferedImage overlayImage, String overlayRenderType, int overlayTintIndex, int overlayStaticRgb) { }
+                           List<Float> overlayUv, ResourceLocation overlayTexture, BufferedImage overlayImage, String overlayRenderType, int overlayTintIndex, int overlayStaticRgb,
+                           int emission) { }
     private final Map<BlockState, List<Surface>> models;
     private final VoxelAreaLoadResult contextArea;
     private final ModelRuleRegistry rules;
@@ -185,6 +199,16 @@ public final class BlockTextureSet {
             if (result.chunk() == null) continue;
             try {
                 var bounds=LocalBounds.forNeighbor(area.target(),coordinate);
+                long originX = Math.multiplyExact((long) coordinate.x(), 16L);
+                long originZ = Math.multiplyExact((long) coordinate.z(), 16L);
+                if (!intersectsCollectBlockRange(
+                        buildOptions,
+                        originX + bounds.minX(),
+                        originX + bounds.maxX(),
+                        originZ + bounds.minZ(),
+                        originZ + bounds.maxZ())) {
+                    continue;
+                }
                 boolean hasEntities=!result.chunk().blockEntities().isEmpty();
                 for (var section : result.chunk().sections()) {
                     int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
@@ -205,16 +229,25 @@ public final class BlockTextureSet {
                         if (!includesCollectY(buildOptions, worldY)) {
                             continue;
                         }
-                        for (int z=bounds.minZ(); z<=bounds.maxZ(); z++) for (int x=bounds.minX(); x<=bounds.maxX(); x++) {
-                            BlockState rawState = section.blockState(x, y, z);
-                            if (buildOptions.isExcluded(rawState)) continue;
-                            long wx=(long)coordinate.x()*16+x,wz=(long)coordinate.z()*16+z;
-                            var entity=result.chunk().blockEntity(wx,worldY,wz).orElse(null);
-                            BlockState state=visualState(rawState,entity);
-                            if(entity!=null&&state.properties().containsKey("__mcwe_entity"))entities.put(entity.fingerprint(),entity);
-                            states.add(state);
-                            // One extra actual state records overflow without retaining the whole area palette.
-                            if (states.size() > MAX_STATES) break collect;
+                        for (int z=bounds.minZ(); z<=bounds.maxZ(); z++) {
+                            long wz = originZ + z;
+                            if (!includesCollectZ(buildOptions, wz)) {
+                                continue;
+                            }
+                            for (int x=bounds.minX(); x<=bounds.maxX(); x++) {
+                                long wx = originX + x;
+                                if (!includesCollectX(buildOptions, wx)) {
+                                    continue;
+                                }
+                                BlockState rawState = section.blockState(x, y, z);
+                                if (buildOptions.isExcluded(rawState)) continue;
+                                var entity=result.chunk().blockEntity(wx,worldY,wz).orElse(null);
+                                BlockState state=visualState(rawState,entity);
+                                if(entity!=null&&state.properties().containsKey("__mcwe_entity"))entities.put(entity.fingerprint(),entity);
+                                states.add(state);
+                                // One extra actual state records overflow without retaining the whole area palette.
+                                if (states.size() > MAX_STATES) break collect;
+                            }
                         }
                     }
                 }
@@ -247,6 +280,16 @@ public final class BlockTextureSet {
             for(var coordinate:area.results().keySet()) {
                 if (!neighborhood.contains(coordinate)) continue;
                 var bounds=LocalBounds.forNeighbor(area.target(),coordinate);
+                long originX = Math.multiplyExact((long) coordinate.x(), 16L);
+                long originZ = Math.multiplyExact((long) coordinate.z(), 16L);
+                if (!intersectsCollectBlockRange(
+                        buildOptions,
+                        originX + bounds.minX(),
+                        originX + bounds.maxX(),
+                        originZ + bounds.minZ(),
+                        originZ + bounds.maxZ())) {
+                    continue;
+                }
                 var loaded=area.result(coordinate);if(loaded.chunk()==null)continue;
                 try {
                     for(var section:loaded.chunk().sections()) {
@@ -257,17 +300,22 @@ public final class BlockTextureSet {
                             check(cancel);
                             int wy = Math.addExact(sectionBaseY, y);
                             if (!includesCollectY(buildOptions, wy)) continue;
-                            for(int z=bounds.minZ();z<=bounds.maxZ();z++)for(int x=bounds.minX();x<=bounds.maxX();x++) {
-                                var physical=section.blockState(x,y,z);if(buildOptions.isExcluded(physical)||!contextual.contains(physical.name()))continue;
-                                long wx=(long)coordinate.x()*16+x,wz=(long)coordinate.z()*16+z;
-                                var entity=loaded.chunk().blockEntity(wx,wy,wz).orElse(null);
-                                var visual=visualState(physical,entity);var context=new ModelBlockContext(area,new ModelBlockContext.Position(wx,wy,wz),cancel);var selected=weighted.state(visual,wx,wy,wz);var dependency=dependencies.get(selected);if(dependency==null)continue;var key=contextKey(selected,context,dependency);
-                                if(states.contains(key))continue;
-                                states.add(key);if(states.size()>MAX_STATES)break contexts;
-                                var actual=builtin.recordNotes(visual,selected,()->resolver.resolve(visual,context));
-                                if(!dependency.neighbors().containsAll(actual.dependencies().neighbors())||actual.dependencies().positionDependent()&&!dependency.positionDependent()||actual.dependencies().biomeColorDependent()&&!dependency.biomeColorDependent())
-                                    actual=new BlockModelResolver.Result(BlockModelResolver.Reason.INVALID_MODEL,"父规则未声明所选子规则的上下文依赖",Optional.empty(),actual.sources(),actual.fingerprint(),actual.dependencies(),actual.loaders());
-                                resolved.put(key,retain(actual,retainedFaces));
+                            for(int z=bounds.minZ();z<=bounds.maxZ();z++) {
+                                long wz = originZ + z;
+                                if (!includesCollectZ(buildOptions, wz)) continue;
+                                for(int x=bounds.minX();x<=bounds.maxX();x++) {
+                                    long wx = originX + x;
+                                    if (!includesCollectX(buildOptions, wx)) continue;
+                                    var physical=section.blockState(x,y,z);if(buildOptions.isExcluded(physical)||!contextual.contains(physical.name()))continue;
+                                    var entity=loaded.chunk().blockEntity(wx,wy,wz).orElse(null);
+                                    var visual=visualState(physical,entity);var context=new ModelBlockContext(area,new ModelBlockContext.Position(wx,wy,wz),cancel);var selected=weighted.state(visual,wx,wy,wz);var dependency=dependencies.get(selected);if(dependency==null)continue;var key=contextKey(selected,context,dependency);
+                                    if(states.contains(key))continue;
+                                    states.add(key);if(states.size()>MAX_STATES)break contexts;
+                                    var actual=builtin.recordNotes(visual,selected,()->resolver.resolve(visual,context));
+                                    if(!dependency.neighbors().containsAll(actual.dependencies().neighbors())||actual.dependencies().positionDependent()&&!dependency.positionDependent()||actual.dependencies().biomeColorDependent()&&!dependency.biomeColorDependent())
+                                        actual=new BlockModelResolver.Result(BlockModelResolver.Reason.INVALID_MODEL,"父规则未声明所选子规则的上下文依赖",Optional.empty(),actual.sources(),actual.fingerprint(),actual.dependencies(),actual.loaders());
+                                    resolved.put(key,retain(actual,retainedFaces));
+                                }
                             }
                         }
                     }
@@ -312,6 +360,58 @@ public final class BlockTextureSet {
             return false;
         }
         return true;
+    }
+
+    static boolean intersectsCollectBlockRange(
+            MeshBuildOptions options,
+            long minWorldX,
+            long maxWorldX,
+            long minWorldZ,
+            long maxWorldZ) {
+        if (minWorldX > maxWorldX || minWorldZ > maxWorldZ) {
+            return false;
+        }
+        if (options.minX().isPresent() && maxWorldX < decrementSaturating(options.minX().getAsLong())) {
+            return false;
+        }
+        if (options.maxX().isPresent() && minWorldX > incrementSaturating(options.maxX().getAsLong())) {
+            return false;
+        }
+        if (options.minZ().isPresent() && maxWorldZ < decrementSaturating(options.minZ().getAsLong())) {
+            return false;
+        }
+        if (options.maxZ().isPresent() && minWorldZ > incrementSaturating(options.maxZ().getAsLong())) {
+            return false;
+        }
+        return true;
+    }
+
+    static boolean includesCollectX(MeshBuildOptions options, long worldX) {
+        if (options.minX().isPresent() && worldX < decrementSaturating(options.minX().getAsLong())) {
+            return false;
+        }
+        if (options.maxX().isPresent() && worldX > incrementSaturating(options.maxX().getAsLong())) {
+            return false;
+        }
+        return true;
+    }
+
+    static boolean includesCollectZ(MeshBuildOptions options, long worldZ) {
+        if (options.minZ().isPresent() && worldZ < decrementSaturating(options.minZ().getAsLong())) {
+            return false;
+        }
+        if (options.maxZ().isPresent() && worldZ > incrementSaturating(options.maxZ().getAsLong())) {
+            return false;
+        }
+        return true;
+    }
+
+    private static long decrementSaturating(long value) {
+        return value == Long.MIN_VALUE ? Long.MIN_VALUE : value - 1L;
+    }
+
+    private static long incrementSaturating(long value) {
+        return value == Long.MAX_VALUE ? Long.MAX_VALUE : value + 1L;
     }
     static BlockModelResolver.Result retain(BlockModelResolver.Result result,int[] budget) {
         if(!result.resolved())return result;
@@ -417,6 +517,7 @@ public final class BlockTextureSet {
                         double brightness=bakeLighting?Math.max(face.material().minimumLight(),face.material().shadeDirectionOverride()!=null?overrideBrightness(face.material().shadeDirectionOverride()):face.shade()?directionalBrightness(quad.normal()):1):1;
                         String renderType=face.material().forceTranslucent()?"minecraft:translucent":part.renderType();
                         boolean shaded=bakeLighting?false:face.shade();
+                        int emission = face.material().blockLight();
                         var paintKey=new PaintKey(face.texture(),cpuTint,face.opacity(),face.material().argb(),brightness);
                         BufferedImage preparedImage=tintedImages.get(paintKey);
                         if(preparedImage==null){
@@ -437,7 +538,7 @@ public final class BlockTextureSet {
                             var previous=painted.get(key);
                             if(previous==null){
                                 painted.put(key,new Painted(quad,face.texture(),base,shaded,elementBase+face.layer(),renderType,fluid,
-                                        dynamicTint,staticRgb,List.of(),null,null,null,-1,0xFFFFFF));
+                                        dynamicTint,staticRgb,List.of(),null,null,null,-1,0xFFFFFF,emission));
                             } else if (bakeLighting && previous.overlayImage() == null && previous.tintIndex() < 0 && dynamicTint < 0
                                     && previous.quad().uv().equals(quad.uv())) {
                                 long combinedBytes=(long)Math.max(previous.image().getWidth(),base.getWidth())*Math.max(previous.image().getHeight(),base.getHeight())*4;
@@ -452,15 +553,15 @@ public final class BlockTextureSet {
                                         ? previous.texture()
                                         : generatedCompositeTexture(previous.texture(), face.texture());
                                 painted.put(key,new Painted(quad,combinedTexture,combined,shaded,previous.element(),combinedRenderType,fluid,
-                                        -1,0xFFFFFF,List.of(),null,null,null,-1,0xFFFFFF));
+                                        -1,0xFFFFFF,List.of(),null,null,null,-1,0xFFFFFF,Math.max(previous.emission(),emission)));
                             } else if (previous.overlayImage() == null) {
                                 painted.put(key,new Painted(previous.quad(),previous.texture(),previous.image(),previous.shade(),previous.element(),
                                         previous.renderType(),previous.fluid(),previous.tintIndex(),previous.staticRgb(),
-                                        quad.uv(),face.texture(),base,renderType,dynamicTint,staticRgb));
+                                        quad.uv(),face.texture(),base,renderType,dynamicTint,staticRgb,Math.max(previous.emission(),emission)));
                             } else {
                                 String extraRenderType = isSolidRenderType(renderType) ? "minecraft:cutout" : renderType;
                                 extraPainted.add(new Painted(quad,face.texture(),base,shaded,-1,extraRenderType,fluid,
-                                        dynamicTint,staticRgb,List.of(),null,null,null,-1,0xFFFFFF));
+                                        dynamicTint,staticRgb,List.of(),null,null,null,-1,0xFFFFFF,emission));
                             }
                             if(painted.size()+extraPainted.size()>faceBudget)throw new PreparationFailure("LIMIT_EXCEEDED","UV 展开后的模型面超过本次 32768 面预算");
                         }
@@ -484,7 +585,7 @@ public final class BlockTextureSet {
                             ? RenderLayer.OPAQUE
                             : material(baseImage, paint.overlayImage(), paint.renderType(), paint.overlayRenderType(), tile, overlayTile, alphaLayers);
                     surfaces.add(new Pending(paint.quad(),tile,paint.shade(),layer,paint.element(),paint.fluid(),
-                            paint.tintIndex(),paint.staticRgb(),paint.overlayUv(),overlayTile,paint.overlayTintIndex(),paint.overlayStaticRgb()));
+                            paint.tintIndex(),paint.staticRgb(),paint.overlayUv(),overlayTile,paint.overlayTintIndex(),paint.overlayStaticRgb(),paint.emission()));
                 }
                 faceBudget-=surfaces.size();
                 pending.put(state,surfaces);
@@ -529,7 +630,7 @@ public final class BlockTextureSet {
                 List<Float> overlayUv = p.overlayTile() == null ? List.of() : atlasUv(p.overlayQuadUv(), p.overlayTile(), atlas);
                 faces.add(new Surface(p.quad().direction(),p.quad().positions(),uv,p.quad().normal(),
                         p.quad().cull(),p.shade(),p.layer(),p.element(),p.fluid(),
-                        p.tintIndex(),p.staticRgb(),overlayUv,p.overlayTintIndex(),p.overlayStaticRgb()));
+                        p.tintIndex(),p.staticRgb(),overlayUv,p.overlayTintIndex(),p.overlayStaticRgb(),p.emission()));
             }
             models.put(entry.getKey(),List.copyOf(faces));
         }

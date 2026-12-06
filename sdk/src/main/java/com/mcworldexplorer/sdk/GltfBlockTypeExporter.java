@@ -13,6 +13,7 @@ import com.mcworldexplorer.voxel.io.ChunkLoadResult;
 import com.mcworldexplorer.voxel.io.ChunkLoadStatus;
 import com.mcworldexplorer.voxel.io.VoxelAreaLoadResult;
 import com.mcworldexplorer.voxel.mesh.BlockClassifier;
+import com.mcworldexplorer.voxel.mesh.BlockMaterialClassifier;
 import com.mcworldexplorer.voxel.mesh.BlockNeighborhood;
 import com.mcworldexplorer.voxel.mesh.BlockRenderClass;
 import com.mcworldexplorer.voxel.mesh.FluidGeometry;
@@ -87,6 +88,7 @@ final class GltfBlockTypeExporter {
                     area,
                     textures,
                     meshOptions,
+                    options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR,
                     anchorWorldX,
                     anchorWorldZ,
                     summaryBuilder,
@@ -99,12 +101,14 @@ final class GltfBlockTypeExporter {
             int completed = 0;
             for (ChunkCoordinate coordinate : coordinates) {
                 checkCancelled(cancellation);
-                ChunkLoadResult load = area.result(coordinate);
-                if (load.status() == ChunkLoadStatus.SUCCESS) {
-                    try {
-                        collector.collectChunk(coordinate, load.chunk());
-                    } catch (ChunkDecodeException ignored) {
-                        // Skip corrupt individual chunk matching VoxelSceneBuilder behavior.
+                if (meshOptions.intersectsChunk(coordinate.x(), coordinate.z())) {
+                    ChunkLoadResult load = area.result(coordinate);
+                    if (load.status() == ChunkLoadStatus.SUCCESS) {
+                        try {
+                            collector.collectChunk(coordinate, load.chunk());
+                        } catch (ChunkDecodeException ignored) {
+                            // Skip corrupt individual chunk matching VoxelSceneBuilder behavior.
+                        }
                     }
                 }
                 completed++;
@@ -157,6 +161,7 @@ final class GltfBlockTypeExporter {
         private final VoxelAreaLoadResult area;
         private final BlockTextureSet textures;
         private final MeshBuildOptions meshOptions;
+        private final boolean enhancedMaterials;
         private final long anchorWorldX;
         private final long anchorWorldZ;
         private final ExportSceneSummary.Builder summaryBuilder;
@@ -181,6 +186,7 @@ final class GltfBlockTypeExporter {
                 VoxelAreaLoadResult area,
                 BlockTextureSet textures,
                 MeshBuildOptions meshOptions,
+                boolean enhancedMaterials,
                 long anchorWorldX,
                 long anchorWorldZ,
                 ExportSceneSummary.Builder summaryBuilder,
@@ -189,6 +195,7 @@ final class GltfBlockTypeExporter {
             this.area = area;
             this.textures = textures;
             this.meshOptions = meshOptions;
+            this.enhancedMaterials = enhancedMaterials;
             this.anchorWorldX = anchorWorldX;
             this.anchorWorldZ = anchorWorldZ;
             this.summaryBuilder = summaryBuilder;
@@ -216,13 +223,16 @@ final class GltfBlockTypeExporter {
         }
 
         void collectChunk(ChunkCoordinate coordinate, VoxelChunk chunk) throws ChunkDecodeException {
+            if (!meshOptions.intersectsChunk(coordinate.x(), coordinate.z())) {
+                return;
+            }
             long originX = Math.multiplyExact((long) coordinate.x(), 16L);
             long originZ = Math.multiplyExact((long) coordinate.z(), 16L);
 
             for (ChunkSection section : chunk.sections()) {
                 checkCancelled(cancellation);
                 int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
-                if (!meshOptions.intersectsSection(sectionBaseY, Math.addExact(sectionBaseY, 15))) {
+                if (!meshOptions.intersectsSection(coordinate.x(), sectionBaseY, Math.addExact(sectionBaseY, 15), coordinate.z())) {
                     continue;
                 }
                 Map<BlockState, List<BlockTextureSet.Surface>> sectionTextures = new HashMap<>();
@@ -235,7 +245,14 @@ final class GltfBlockTypeExporter {
                     }
                     for (int localZ = 0; localZ < 16; localZ++) {
                         long worldZ = originZ + localZ;
+                        if (!meshOptions.includesZ(worldZ)) {
+                            continue;
+                        }
                         for (int localX = 0; localX < 16; localX++) {
+                            long worldX = originX + localX;
+                            if (!meshOptions.includesBlock(worldX, y, worldZ)) {
+                                continue;
+                            }
                             BlockState originalState = section.blockState(localX, localY, localZ);
                             if (meshOptions.isExcluded(originalState)) {
                                 continue;
@@ -247,7 +264,6 @@ final class GltfBlockTypeExporter {
                                 continue;
                             }
 
-                            long worldX = originX + localX;
                             BlockState state = originalState;
                             if (textures != null) {
                                 state = BlockTextureSet.visualState(
@@ -297,6 +313,7 @@ final class GltfBlockTypeExporter {
                             } else {
                                 collectSolidFaces(
                                         bucket,
+                                        originalState,
                                         renderState,
                                         classification,
                                         worldX,
@@ -392,7 +409,11 @@ final class GltfBlockTypeExporter {
                 }
                 int faceRgb = textures.surfaceColor(surface, worldX, y, worldZ);
                 int overlayRgb = textures.overlayColor(surface, worldX, y, worldZ);
-                bucket.addTexturedFace(surface, relX, y, relZ, faceRgb, overlayRgb);
+                BlockMaterialClassifier.MaterialProps props = enhancedMaterials
+                        ? BlockMaterialClassifier.classifySurface(
+                                originalState, surface.fluid(), surface.emission())
+                        : BlockMaterialClassifier.MaterialProps.STANDARD;
+                bucket.addTexturedFace(surface, relX, y, relZ, faceRgb, overlayRgb, props, enhancedMaterials);
                 includeSurfaceBounds(summaryBuilder, surface, relX, y, relZ);
                 visibleFaceCount++;
             }
@@ -400,6 +421,7 @@ final class GltfBlockTypeExporter {
 
         private void collectSolidFaces(
                 BlockTypeBucket bucket,
+                BlockState originalState,
                 BlockState renderState,
                 BlockRenderClass classification,
                 long worldX,
@@ -407,6 +429,9 @@ final class GltfBlockTypeExporter {
                 long worldZ,
                 long relX,
                 long relZ) throws ChunkDecodeException {
+            BlockMaterialClassifier.MaterialProps props = enhancedMaterials
+                    ? BlockMaterialClassifier.classify(originalState, 0)
+                    : BlockMaterialClassifier.MaterialProps.STANDARD;
             for (Face face : Face.values()) {
                 long nx = worldX + face.deltaX;
                 int ny = Math.addExact(y, face.deltaY);
@@ -432,7 +457,7 @@ final class GltfBlockTypeExporter {
                     }
                 }
                 if (visible) {
-                    bucket.addSolidFace(classification, face, relX, y, relZ);
+                    bucket.addSolidFace(classification, face, relX, y, relZ, props);
                     summaryBuilder.includeAnchorBounds(relX, y, relZ, relX + 1.0, y + 1.0, relZ + 1.0);
                     visibleFaceCount++;
                 }
@@ -477,7 +502,7 @@ final class GltfBlockTypeExporter {
         int chunkZ = Math.toIntExact(Math.floorDiv(worldZ, 16L));
         return chunkX < target.minX() || chunkX > target.maxX()
                 || chunkZ < target.minZ() || chunkZ > target.maxZ()
-                || !meshOptions.includesY(y);
+                || !meshOptions.includesBlock(worldX, y, worldZ);
     }
 
     private static boolean visibleFace(
@@ -567,7 +592,15 @@ final class GltfBlockTypeExporter {
         }
     }
 
-    private record BatchKey(RenderLayer layer, int rgb, float alpha, boolean textured, boolean shaded) {
+    private record BatchKey(
+            RenderLayer layer,
+            int rgb,
+            float alpha,
+            boolean textured,
+            boolean shaded,
+            int emissionLevel,
+            int metallicMilli,
+            int roughnessMilli) {
     }
 
     private static final class BlockTypeBucket {
@@ -588,8 +621,18 @@ final class GltfBlockTypeExporter {
                 int y,
                 long relZ,
                 int faceRgb,
-                int overlayRgb) {
-            BatchKey key = new BatchKey(surface.layer(), 0xFFFFFF, 1.0f, true, surface.shade());
+                int overlayRgb,
+                BlockMaterialClassifier.MaterialProps props,
+                boolean enhancedMaterials) {
+            BatchKey key = new BatchKey(
+                    surface.layer(),
+                    0xFFFFFF,
+                    1.0f,
+                    true,
+                    enhancedMaterials || surface.shade(),
+                    props.emissionLevel(),
+                    props.metallicMilli(),
+                    props.roughnessMilli());
             BatchBuilder builder = builders.computeIfAbsent(key, BatchBuilder::new);
             builder.addTexturedFace(surface, relX, y, relZ, faceRgb, overlayRgb);
         }
@@ -599,8 +642,17 @@ final class GltfBlockTypeExporter {
                 Face face,
                 long relX,
                 int y,
-                long relZ) {
-            BatchKey key = new BatchKey(classification.layer(), classification.rgb(), classification.alpha(), false, true);
+                long relZ,
+                BlockMaterialClassifier.MaterialProps props) {
+            BatchKey key = new BatchKey(
+                    classification.layer(),
+                    classification.rgb(),
+                    classification.alpha(),
+                    false,
+                    true,
+                    props.emissionLevel(),
+                    props.metallicMilli(),
+                    props.roughnessMilli());
             BatchBuilder builder = builders.computeIfAbsent(key, BatchBuilder::new);
             builder.addSolidFace(face, relX, y, relZ);
         }
@@ -720,7 +772,10 @@ final class GltfBlockTypeExporter {
                     material.shaded(),
                     vertexRgb == null ? new int[0] : vertexRgb.toArray(),
                     overlayUvs == null ? new float[0] : overlayUvs.toArray(),
-                    overlayRgb == null ? new int[0] : overlayRgb.toArray());
+                    overlayRgb == null ? new int[0] : overlayRgb.toArray(),
+                    material.emissionLevel(),
+                    material.metallicMilli() / 1000.0f,
+                    material.roughnessMilli() / 1000.0f);
         }
     }
 

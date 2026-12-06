@@ -43,6 +43,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
@@ -301,32 +302,72 @@ public final class McWorld {
 
         Set<String> mergedExcluded = new TreeSet<>(request.meshBuildOptions().excludedBlockIds());
         mergedExcluded.addAll(options.excludedBlockIds());
+        Long mergedMinX = mergeMinLong(request.meshBuildOptions().minX(), options.minX());
+        Long mergedMaxX = mergeMaxLong(request.meshBuildOptions().maxX(), options.maxX());
+        if (mergedMinX != null && mergedMaxX != null && mergedMinX > mergedMaxX) {
+            throw new IllegalArgumentException(
+                    "Merged X range is empty: minX (" + mergedMinX + ") > maxX (" + mergedMaxX + ")");
+        }
         Integer mergedMinY = mergeMinY(request.meshBuildOptions().minY(), options.minY());
         Integer mergedMaxY = mergeMaxY(request.meshBuildOptions().maxY(), options.maxY());
         if (mergedMinY != null && mergedMaxY != null && mergedMinY > mergedMaxY) {
             throw new IllegalArgumentException(
                     "Merged Y range is empty: minY (" + mergedMinY + ") > maxY (" + mergedMaxY + ")");
         }
+        Long mergedMinZ = mergeMinLong(request.meshBuildOptions().minZ(), options.minZ());
+        Long mergedMaxZ = mergeMaxLong(request.meshBuildOptions().maxZ(), options.maxZ());
+        if (mergedMinZ != null && mergedMaxZ != null && mergedMinZ > mergedMaxZ) {
+            throw new IllegalArgumentException(
+                    "Merged Z range is empty: minZ (" + mergedMinZ + ") > maxZ (" + mergedMaxZ + ")");
+        }
         MeshBuildOptions effectiveMeshOptions = new MeshBuildOptions(
                 request.meshBuildOptions().capSelectionBoundaries() || options.capSelectionBoundaries(),
                 request.meshBuildOptions().solidLeaves() || options.solidLeaves(),
                 mergedExcluded,
+                mergedMinX,
+                mergedMaxX,
                 mergedMinY,
-                mergedMaxY);
+                mergedMaxY,
+                mergedMinZ,
+                mergedMaxZ);
+        if (!effectiveMeshOptions.intersectsChunkRange(request.chunks())) {
+            throw new IllegalArgumentException(
+                    "Block AABB [" + formatRange(mergedMinX, mergedMaxX)
+                            + " x " + formatRange(mergedMinZ, mergedMaxZ)
+                            + "] does not intersect selected chunk world range X=["
+                            + ((long) request.chunks().minX() * 16L) + ".." + ((long) request.chunks().maxX() * 16L + 15L)
+                            + "], Z=["
+                            + ((long) request.chunks().minZ() * 16L) + ".." + ((long) request.chunks().maxZ() * 16L + 15L)
+                            + "]");
+        }
 
         SceneExportOptions.Builder effectiveOptionsBuilder = SceneExportOptions.builder()
                 .originMode(options.originMode())
                 .granularity(options.granularity())
                 .textureMode(options.textureMode())
+                .materialProfile(options.materialProfile())
+                .emissiveStrength(options.emissiveStrength())
                 .capSelectionBoundaries(effectiveMeshOptions.capSelectionBoundaries())
                 .solidLeaves(effectiveMeshOptions.solidLeaves())
                 .excludedBlockIds(effectiveMeshOptions.excludedBlockIds())
                 .writeMetadataSidecar(options.writeMetadataSidecar());
+        if (mergedMinX != null) {
+            effectiveOptionsBuilder.minX(mergedMinX);
+        }
+        if (mergedMaxX != null) {
+            effectiveOptionsBuilder.maxX(mergedMaxX);
+        }
         if (mergedMinY != null) {
             effectiveOptionsBuilder.minY(mergedMinY);
         }
         if (mergedMaxY != null) {
             effectiveOptionsBuilder.maxY(mergedMaxY);
+        }
+        if (mergedMinZ != null) {
+            effectiveOptionsBuilder.minZ(mergedMinZ);
+        }
+        if (mergedMaxZ != null) {
+            effectiveOptionsBuilder.maxZ(mergedMaxZ);
         }
         SceneExportOptions effectiveOptions = effectiveOptionsBuilder.build();
         exporter.validateOptions(effectiveOptions);
@@ -394,6 +435,30 @@ public final class McWorld {
         return exporter.exportScene(snapshot, outputDirectory, baseName, effectiveOptions, effectiveRequest.cancellation(), progress);
     }
 
+    private static Long mergeMinLong(OptionalLong requestMin, OptionalLong optionMin) {
+        if (requestMin.isPresent() && optionMin.isPresent()) {
+            return Math.max(requestMin.getAsLong(), optionMin.getAsLong());
+        }
+        if (requestMin.isPresent()) {
+            return requestMin.getAsLong();
+        }
+        return optionMin.isPresent() ? optionMin.getAsLong() : null;
+    }
+
+    private static Long mergeMaxLong(OptionalLong requestMax, OptionalLong optionMax) {
+        if (requestMax.isPresent() && optionMax.isPresent()) {
+            return Math.min(requestMax.getAsLong(), optionMax.getAsLong());
+        }
+        if (requestMax.isPresent()) {
+            return requestMax.getAsLong();
+        }
+        return optionMax.isPresent() ? optionMax.getAsLong() : null;
+    }
+
+    private static String formatRange(Long min, Long max) {
+        return (min == null ? "-inf" : min) + ".." + (max == null ? "+inf" : max);
+    }
+
     private static Integer mergeMinY(OptionalInt requestMinY, OptionalInt optionMinY) {
         if (requestMinY.isPresent() && optionMinY.isPresent()) {
             return Math.max(requestMinY.getAsInt(), optionMinY.getAsInt());
@@ -456,17 +521,22 @@ public final class McWorld {
                     anchorWorldZ,
                     sourceAtlas,
                     cancellation)) {
-                ChunkMesher mesher = new ChunkMesher(textures, meshOptions);
+                ChunkMesher mesher = new ChunkMesher(
+                        textures,
+                        meshOptions,
+                        options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR);
                 int completed = 0;
                 for (ChunkCoordinate coordinate : coordinates) {
                     checkCancelled(cancellation);
-                    ChunkLoadResult load = area.result(coordinate);
-                    if (load.status() == ChunkLoadStatus.SUCCESS) {
-                        try {
-                            ChunkMeshSnapshot chunk = mesher.build(area, coordinate, cancellation);
-                            session.appendChunk(chunk, cancellation);
-                        } catch (ChunkDecodeException ignored) {
-                            // Skip corrupt individual chunk matching VoxelSceneBuilder behavior.
+                    if (meshOptions.intersectsChunk(coordinate.x(), coordinate.z())) {
+                        ChunkLoadResult load = area.result(coordinate);
+                        if (load.status() == ChunkLoadStatus.SUCCESS) {
+                            try {
+                                ChunkMeshSnapshot chunk = mesher.build(area, coordinate, cancellation);
+                                session.appendChunk(chunk, cancellation);
+                            } catch (ChunkDecodeException ignored) {
+                                // Skip corrupt individual chunk matching VoxelSceneBuilder behavior.
+                            }
                         }
                     }
                     completed++;

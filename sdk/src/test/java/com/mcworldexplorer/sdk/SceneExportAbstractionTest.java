@@ -214,8 +214,12 @@ class SceneExportAbstractionTest {
                 SceneExportOptions.builder().capSelectionBoundaries(true).build(),
                 SceneExportOptions.builder().solidLeaves(true).build(),
                 SceneExportOptions.builder().excludeBlockId("minecraft:bedrock").build(),
+                SceneExportOptions.builder().minX(0L).build(),
+                SceneExportOptions.builder().maxX(15L).build(),
                 SceneExportOptions.builder().minY(60).build(),
-                SceneExportOptions.builder().maxY(70).build());
+                SceneExportOptions.builder().maxY(70).build(),
+                SceneExportOptions.builder().minZ(0L).build(),
+                SceneExportOptions.builder().maxZ(15L).build());
         for (int i = 0; i < mismatchedMeshOptions.size(); i++) {
             SceneExportOptions opts = mismatchedMeshOptions.get(i);
             Path targetDir = tempDir.resolve("mismatched_" + i);
@@ -288,8 +292,12 @@ class SceneExportAbstractionTest {
         assertTrue(optsJson.get("capSelectionBoundaries").getAsBoolean());
         assertTrue(optsJson.get("solidLeaves").getAsBoolean());
         assertEquals("minecraft:bedrock", optsJson.getAsJsonArray("excludedBlockIds").get(0).getAsString());
+        assertFalse(optsJson.has("minX"));
+        assertFalse(optsJson.has("maxX"));
         assertFalse(optsJson.has("minY"));
         assertFalse(optsJson.has("maxY"));
+        assertFalse(optsJson.has("minZ"));
+        assertFalse(optsJson.has("maxZ"));
     }
 
     @Test
@@ -356,6 +364,130 @@ class SceneExportAbstractionTest {
         assertThrows(IllegalArgumentException.class, () -> world.exportScene(
                 reqHigh, emptyIntersectionDir, "nope", GltfSceneExporter.glb(), optsLow));
         assertFalse(Files.exists(emptyIntersectionDir));
+    }
+
+    @Test
+    void threeAxisIntersectionMergingAndDisjointChunkRejectionWorkAcrossExporters() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> SceneExportOptions.builder().xRange(10L, 9L));
+        assertThrows(IllegalArgumentException.class, () -> SceneExportOptions.builder().zRange(10L, 9L));
+        assertThrows(IllegalArgumentException.class,
+                () -> SceneExportOptions.builder().blockBox(0L, 0, 10L, 5L, 5, 9L));
+
+        SceneExportOptions cleared = SceneExportOptions.builder()
+                .blockBox(1L, 2, 3L, 4L, 5, 6L)
+                .clearMinX().clearMaxX()
+                .clearMinY().clearMaxY()
+                .clearMinZ().clearMaxZ()
+                .build();
+        assertTrue(cleared.minX().isEmpty());
+        assertTrue(cleared.maxX().isEmpty());
+        assertTrue(cleared.minY().isEmpty());
+        assertTrue(cleared.maxY().isEmpty());
+        assertTrue(cleared.minZ().isEmpty());
+        assertTrue(cleared.maxZ().isEmpty());
+
+        Path worldDir = createLocalHouseWorld(tempDir.resolve("aabb_world"));
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        // Select chunks (0,0) and (1,0), while the 3x3x3 stone core sits inside (0,0) at [4..6]x[4..6]x[4..6]
+        // surrounded by a bedrock shell at [3..7]^3 plus an oak_planks block at (12,4,12) and chunk (1,0) stone.
+        ChunkRectangle area = ChunkRectangle.target(0, 0, 1, 0);
+
+        // 1. Empty X/Z intersection between request and options -> fail-fast before any I/O
+        SceneBuildRequest reqXHigh = SceneBuildRequest.builder(area)
+                .meshBuildOptions(MeshBuildOptions.builder().minX(10L).build())
+                .build();
+        Path emptyXDir = tempDir.resolve("empty_x_intersection");
+        assertThrows(IllegalArgumentException.class, () -> world.exportScene(
+                reqXHigh, emptyXDir, "nope", GltfSceneExporter.glb(),
+                SceneExportOptions.builder().maxX(5L).build()));
+        assertFalse(Files.exists(emptyXDir));
+
+        SceneBuildRequest reqZHigh = SceneBuildRequest.builder(area)
+                .meshBuildOptions(MeshBuildOptions.builder().minZ(10L).build())
+                .build();
+        Path emptyZDir = tempDir.resolve("empty_z_intersection");
+        assertThrows(IllegalArgumentException.class, () -> world.exportScene(
+                reqZHigh, emptyZDir, "nope", GltfSceneExporter.glb(),
+                SceneExportOptions.builder().maxZ(5L).build()));
+        assertFalse(Files.exists(emptyZDir));
+
+        // 2. Merged AABB disjoint from selected chunk range (0..31, 0..15) -> fail-fast before any I/O
+        Path disjointDir = tempDir.resolve("disjoint_aabb");
+        assertThrows(IllegalArgumentException.class, () -> world.exportScene(
+                SceneBuildRequest.of(area),
+                disjointDir,
+                "nope",
+                GltfSceneExporter.glb(),
+                SceneExportOptions.builder().blockBox(100L, 4, 0L, 110L, 8, 15L).build()));
+        assertFalse(Files.exists(disjointDir));
+
+        // 3. Merge request (minX=4, minY=4, minZ=4) and options (maxX=6, maxY=6, maxZ=6) -> non-16-aligned local box [4..6]^3
+        SceneBuildRequest reqMin = SceneBuildRequest.builder(area)
+                .meshBuildOptions(MeshBuildOptions.builder().minX(4L).minY(4).minZ(4L).build())
+                .build();
+        SceneExportOptions uncappedOpts = SceneExportOptions.builder()
+                .maxX(6L).maxY(6).maxZ(6L)
+                .capSelectionBoundaries(false)
+                .writeMetadataSidecar(true)
+                .build();
+        SceneExportOptions cappedOpts = SceneExportOptions.builder()
+                .maxX(6L).maxY(6).maxZ(6L)
+                .capSelectionBoundaries(true)
+                .writeMetadataSidecar(true)
+                .build();
+
+        // Since [4..6]x[4..6]x[4..6] is surrounded by bedrock shell at [3..7]^3, uncapped has 0 visible faces;
+        // let's test [4..6]x[4..7]x[4..6] where top Y=7 is exposed in uncapped, while X/Z/bottom are bedrock-occluded!
+        SceneBuildRequest reqExposedTop = SceneBuildRequest.builder(area)
+                .meshBuildOptions(MeshBuildOptions.builder().minX(4L).minY(4).minZ(4L).build())
+                .build();
+        SceneExportOptions uncappedExposed = SceneExportOptions.builder()
+                .maxX(6L).maxY(7).maxZ(6L)
+                .capSelectionBoundaries(false)
+                .writeMetadataSidecar(true)
+                .build();
+        SceneExportOptions cappedExposed = SceneExportOptions.builder()
+                .maxX(6L).maxY(7).maxZ(6L)
+                .capSelectionBoundaries(true)
+                .writeMetadataSidecar(true)
+                .build();
+
+        SceneExportResult uncappedObj = world.exportScene(
+                reqExposedTop, tempDir.resolve("aabb_obj_uncapped"), "box", WavefrontObjExporter.instance(), uncappedExposed);
+        SceneExportResult cappedObj = world.exportScene(
+                reqExposedTop, tempDir.resolve("aabb_obj_capped"), "box", WavefrontObjExporter.instance(), cappedExposed);
+        SceneExportResult uncappedGlb = world.exportScene(
+                reqExposedTop, tempDir.resolve("aabb_glb_uncapped"), "box", GltfSceneExporter.glb(), uncappedExposed);
+        SceneExportResult cappedGlb = world.exportScene(
+                reqExposedTop, tempDir.resolve("aabb_glb_capped"), "box", GltfSceneExporter.glb(), cappedExposed);
+
+        assertEquals(uncappedObj.faceCount(), uncappedGlb.faceCount());
+        assertEquals(cappedObj.faceCount(), cappedGlb.faceCount());
+        // In [4..6]x[4..7]x[4..6]:
+        // Y=4..6 is 3x3x3 stone surrounded by Y=3 bottom bedrock, Y=7 top bedrock shell at ring?
+        // Wait: in createLocalHouseWorld, Y=7 is air above [4..6]x[4..6], so Y=4..6 stone (27 blocks) + Y=7 air = 0 extra blocks.
+        // Only top 3x3=9 stone faces at Y=6 are exposed when uncapped (= 9 faces = 18 triangles).
+        // When capped, 4 vertical X/Z cut sides (4 * 9 = 36) + 1 bottom Y=4 cut side (9) are newly exposed => 9 + 45 = 54 faces = 108 triangles!
+        assertEquals(18, uncappedObj.faceCount());
+        assertEquals(108, cappedObj.faceCount());
+
+        JsonObject meta = JsonParser.parseString(
+                Files.readString(cappedGlb.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject optsJson = meta.getAsJsonObject("options");
+        assertEquals(4L, optsJson.get("minX").getAsLong());
+        assertEquals(6L, optsJson.get("maxX").getAsLong());
+        assertEquals(4, optsJson.get("minY").getAsInt());
+        assertEquals(7, optsJson.get("maxY").getAsInt());
+        assertEquals(4L, optsJson.get("minZ").getAsLong());
+        assertEquals(6L, optsJson.get("maxZ").getAsLong());
+        assertEquals(1, meta.getAsJsonObject("selection").get("chunkCount").getAsInt(),
+                "Disjoint chunk (1,0) must not be counted in selection.chunkCount");
+        JsonArray boundsMin = meta.getAsJsonObject("coordinateSystem").getAsJsonObject("bounds").getAsJsonArray("min");
+        JsonArray boundsMax = meta.getAsJsonObject("coordinateSystem").getAsJsonObject("bounds").getAsJsonArray("max");
+        assertVec3(4.0, 4.0, 4.0, new double[]{boundsMin.get(0).getAsDouble(), boundsMin.get(1).getAsDouble(), boundsMin.get(2).getAsDouble()});
+        assertVec3(7.0, 7.0, 7.0, new double[]{boundsMax.get(0).getAsDouble(), boundsMax.get(1).getAsDouble(), boundsMax.get(2).getAsDouble()});
+        assertNotNull(uncappedOpts);
+        assertNotNull(cappedOpts);
     }
 
     @Test
@@ -484,6 +616,90 @@ class SceneExportAbstractionTest {
         regionBytes.putInt(4096, 1);
         regionBytes.position(2 * 4096);
         regionBytes.putInt(payload.length + 1).put((byte) 3).put(payload);
+        Files.write(worldDir.resolve("region").resolve("r.0.0.mca"), regionBytes.array());
+        return worldDir;
+    }
+
+    private static Path createLocalHouseWorld(Path worldDir) throws Exception {
+        Files.createDirectories(worldDir.resolve("region"));
+        CompoundBinaryTag version = CompoundBinaryTag.builder()
+                .putString("Name", "1.21.1")
+                .putInt("Id", 3955)
+                .build();
+        CompoundBinaryTag data = CompoundBinaryTag.builder()
+                .putString("LevelName", "Local AABB Test World")
+                .putInt("GameType", 1)
+                .putInt("SpawnX", 8)
+                .putInt("SpawnY", 80)
+                .putInt("SpawnZ", 8)
+                .putLong("LastPlayed", 1_700_000_000_000L)
+                .put("Version", version)
+                .build();
+        CompoundBinaryTag root = CompoundBinaryTag.builder().put("Data", data).build();
+        BinaryTagIO.writer().write(root, worldDir.resolve("level.dat"), BinaryTagIO.Compression.GZIP);
+
+        List<String> paletteNames = List.of("minecraft:air", "minecraft:bedrock", "minecraft:stone", "minecraft:oak_planks");
+        var palette = ListBinaryTag.builder(BinaryTagTypes.COMPOUND);
+        for (String name : paletteNames) {
+            palette.add(CompoundBinaryTag.builder().putString("Name", name).build());
+        }
+        long[] c0Packed = new long[256];
+        for (int y = 3; y <= 6; y++) {
+            for (int z = 3; z <= 7; z++) {
+                for (int x = 3; x <= 7; x++) {
+                    boolean core = x >= 4 && x <= 6 && y >= 4 && y <= 6 && z >= 4 && z <= 6;
+                    int paletteIdx = core ? 2 : 1;
+                    int idx = y * 256 + z * 16 + x;
+                    c0Packed[idx / 16] |= (long) paletteIdx << ((idx % 16) * 4);
+                }
+            }
+        }
+        int extraIdx = 4 * 256 + 12 * 16 + 12;
+        c0Packed[extraIdx / 16] |= 3L << ((extraIdx % 16) * 4);
+        var c0Section = CompoundBinaryTag.builder()
+                .putInt("Y", 0)
+                .put("block_states", CompoundBinaryTag.builder()
+                        .put("palette", palette.build())
+                        .putLongArray("data", c0Packed)
+                        .build())
+                .build();
+        var c0Root = CompoundBinaryTag.builder()
+                .put("sections", ListBinaryTag.builder(BinaryTagTypes.COMPOUND).add(c0Section).build())
+                .build();
+
+        long[] c1Packed = new long[256];
+        int c1Idx = 4 * 256 + 2 * 16 + 2;
+        c1Packed[c1Idx / 16] |= 2L << ((c1Idx % 16) * 4);
+        var c1Section = CompoundBinaryTag.builder()
+                .putInt("Y", 0)
+                .put("block_states", CompoundBinaryTag.builder()
+                        .put("palette", palette.build())
+                        .putLongArray("data", c1Packed)
+                        .build())
+                .build();
+        var c1Root = CompoundBinaryTag.builder()
+                .put("sections", ListBinaryTag.builder(BinaryTagTypes.COMPOUND).add(c1Section).build())
+                .build();
+
+        ByteArrayOutputStream c0Out = new ByteArrayOutputStream();
+        BinaryTagIO.writer().write(c0Root, c0Out, BinaryTagIO.Compression.NONE);
+        byte[] p0 = c0Out.toByteArray();
+
+        ByteArrayOutputStream c1Out = new ByteArrayOutputStream();
+        BinaryTagIO.writer().write(c1Root, c1Out, BinaryTagIO.Compression.NONE);
+        byte[] p1 = c1Out.toByteArray();
+
+        int s0 = ((p0.length + 5) + 4095) / 4096;
+        int s1 = ((p1.length + 5) + 4095) / 4096;
+        ByteBuffer regionBytes = ByteBuffer.allocate((2 + s0 + s1) * 4096);
+        regionBytes.putInt(0, (2 << 8) | s0);
+        regionBytes.putInt(4, ((2 + s0) << 8) | s1);
+        regionBytes.putInt(4096, 1);
+        regionBytes.putInt(4100, 1);
+        regionBytes.position(2 * 4096);
+        regionBytes.putInt(p0.length + 1).put((byte) 3).put(p0);
+        regionBytes.position((2 + s0) * 4096);
+        regionBytes.putInt(p1.length + 1).put((byte) 3).put(p1);
         Files.write(worldDir.resolve("region").resolve("r.0.0.mca"), regionBytes.array());
         return worldDir;
     }

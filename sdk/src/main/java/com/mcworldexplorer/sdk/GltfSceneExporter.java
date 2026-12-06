@@ -127,6 +127,10 @@ public final class GltfSceneExporter implements SceneExporter {
                     "ExportGranularity." + options.granularity()
                             + " requires raw chunk block states; call McWorld.exportScene(...) instead of exporting a prebuilt VoxelSceneSnapshot");
         }
+        if (options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR) {
+            throw new UnsupportedOperationException(
+                    "ExportMaterialProfile.ENHANCED_PBR requires raw chunk block states and face emission metadata; call McWorld.exportScene(...) instead of exporting a prebuilt VoxelSceneSnapshot");
+        }
         verifyBuildOptions(scene, options);
 
         try (GltfExportSession session = openSession(

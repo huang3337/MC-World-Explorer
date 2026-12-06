@@ -13,6 +13,7 @@ import com.mcworldexplorer.voxel.io.ChunkLoadResult;
 import com.mcworldexplorer.voxel.io.ChunkLoadStatus;
 import com.mcworldexplorer.voxel.io.VoxelAreaLoadResult;
 import com.mcworldexplorer.voxel.mesh.BlockClassifier;
+import com.mcworldexplorer.voxel.mesh.BlockMaterialClassifier;
 import com.mcworldexplorer.voxel.mesh.BlockNeighborhood;
 import com.mcworldexplorer.voxel.mesh.BlockRenderClass;
 import com.mcworldexplorer.voxel.mesh.FluidGeometry;
@@ -125,6 +126,7 @@ final class GltfInstancedExporter {
                     area,
                     textures,
                     meshOptions,
+                    options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR,
                     summaryBuilder,
                     prototypes,
                     granularity,
@@ -140,12 +142,14 @@ final class GltfInstancedExporter {
             int completed = 0;
             for (ChunkCoordinate coordinate : coordinates) {
                 checkCancelled(cancellation);
-                ChunkLoadResult load = area.result(coordinate);
-                if (load.status() == ChunkLoadStatus.SUCCESS) {
-                    try {
-                        collector.collectChunk(coordinate, load.chunk());
-                    } catch (ChunkDecodeException ignored) {
-                        // Skip corrupt individual chunk matching VoxelSceneBuilder behavior.
+                if (meshOptions.intersectsChunk(coordinate.x(), coordinate.z())) {
+                    ChunkLoadResult load = area.result(coordinate);
+                    if (load.status() == ChunkLoadStatus.SUCCESS) {
+                        try {
+                            collector.collectChunk(coordinate, load.chunk());
+                        } catch (ChunkDecodeException ignored) {
+                            // Skip corrupt individual chunk matching VoxelSceneBuilder behavior.
+                        }
                     }
                 }
                 completed++;
@@ -283,6 +287,7 @@ final class GltfInstancedExporter {
         private final VoxelAreaLoadResult area;
         private final BlockTextureSet textures;
         private final MeshBuildOptions meshOptions;
+        private final boolean enhancedMaterials;
         private final ExportSceneSummary.Builder summaryBuilder;
         private final Map<PrototypeKey, PrototypeEntry> prototypes;
         private final ExportGranularity granularity;
@@ -305,6 +310,7 @@ final class GltfInstancedExporter {
                 VoxelAreaLoadResult area,
                 BlockTextureSet textures,
                 MeshBuildOptions meshOptions,
+                boolean enhancedMaterials,
                 ExportSceneSummary.Builder summaryBuilder,
                 Map<PrototypeKey, PrototypeEntry> prototypes,
                 ExportGranularity granularity,
@@ -313,6 +319,7 @@ final class GltfInstancedExporter {
             this.area = area;
             this.textures = textures;
             this.meshOptions = meshOptions;
+            this.enhancedMaterials = enhancedMaterials;
             this.summaryBuilder = summaryBuilder;
             this.prototypes = prototypes;
             this.granularity = granularity;
@@ -342,6 +349,9 @@ final class GltfInstancedExporter {
         }
 
         void collectChunk(ChunkCoordinate coordinate, VoxelChunk chunk) throws ChunkDecodeException, IOException {
+            if (!meshOptions.intersectsChunk(coordinate.x(), coordinate.z())) {
+                return;
+            }
             long originX = Math.multiplyExact((long) coordinate.x(), 16L);
             long originZ = Math.multiplyExact((long) coordinate.z(), 16L);
             boolean chunkHasEntities = !chunk.blockEntities().isEmpty();
@@ -349,7 +359,7 @@ final class GltfInstancedExporter {
             for (ChunkSection section : chunk.sections()) {
                 checkCancelled(cancellation);
                 int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
-                if (!meshOptions.intersectsSection(sectionBaseY, Math.addExact(sectionBaseY, 15))) {
+                if (!meshOptions.intersectsSection(coordinate.x(), sectionBaseY, Math.addExact(sectionBaseY, 15), coordinate.z())) {
                     continue;
                 }
                 var uniformOpt = section.uniformState();
@@ -368,7 +378,14 @@ final class GltfInstancedExporter {
                     }
                     for (int localZ = 0; localZ < 16; localZ++) {
                         long worldZ = originZ + localZ;
+                        if (!meshOptions.includesZ(worldZ)) {
+                            continue;
+                        }
                         for (int localX = 0; localX < 16; localX++) {
+                            long worldX = originX + localX;
+                            if (!meshOptions.includesBlock(worldX, y, worldZ)) {
+                                continue;
+                            }
                             BlockState originalState = section.blockState(localX, localY, localZ);
                             if (meshOptions.isExcluded(originalState)) {
                                 continue;
@@ -377,7 +394,6 @@ final class GltfInstancedExporter {
                             if (classification.isAir()) {
                                 continue;
                             }
-                            long worldX = originX + localX;
 
                             if (textures != null) {
                                 collectTexturedBlock(chunk, originalState, classification, worldX, y, worldZ);
@@ -512,7 +528,8 @@ final class GltfInstancedExporter {
             PrototypeKey key = PrototypeKey.textured(originalState, renderState, fluidSignature, colorsSignature);
             PrototypeEntry entry = prototypes.get(key);
             if (entry == null) {
-                List<MeshBatch> batches = buildTexturedPrototypeBatches(resolvedSurfaces, faceRgbs, overlayRgbs);
+                List<MeshBatch> batches = buildTexturedPrototypeBatches(
+                        originalState, resolvedSurfaces, faceRgbs, overlayRgbs, enhancedMaterials);
                 if (batches.isEmpty()) {
                     return;
                 }
@@ -534,7 +551,7 @@ final class GltfInstancedExporter {
             PrototypeKey key = PrototypeKey.solid(originalState, classification);
             PrototypeEntry entry = prototypes.get(key);
             if (entry == null) {
-                List<MeshBatch> batches = List.of(buildSolidCubeBatch(classification));
+                List<MeshBatch> batches = List.of(buildSolidCubeBatch(originalState, classification, enhancedMaterials));
                 entry = PrototypeEntry.create(originalState, batches, 0xFFFFFF, false);
                 prototypes.put(key, entry);
             }
@@ -547,12 +564,12 @@ final class GltfInstancedExporter {
                     throw new IOException(
                             "Block node export count exceeds limit of "
                                     + maxBlockLimit
-                                    + " non-air blocks; reduce the selection area, enable minY/maxY height cropping, or switch to ExportGranularity.PER_BLOCK_TYPE / ExportGranularity.PER_BLOCK_INSTANCED");
+                                    + " non-air blocks; reduce the selection area, enable 3D block AABB cropping (minX/maxX/minY/maxY/minZ/maxZ), or switch to ExportGranularity.PER_BLOCK_TYPE / ExportGranularity.PER_BLOCK_INSTANCED");
                 }
                 throw new IOException(
                         "Instanced export block count exceeds limit of "
                                 + maxBlockLimit
-                                + " non-air blocks; reduce the selection area or switch to ExportGranularity.MERGED_SURFACE");
+                                + " non-air blocks; reduce the selection area, enable 3D block AABB cropping (minX/maxX/minY/maxY/minZ/maxZ), or switch to ExportGranularity.MERGED_SURFACE");
             }
             totalInstances++;
             entry.addInstance(worldX, y, worldZ);
@@ -610,26 +627,69 @@ final class GltfInstancedExporter {
         }
     }
 
+    private record PrototypeBatchKey(
+            RenderLayer layer,
+            boolean shaded,
+            int emissionLevel,
+            int metallicMilli,
+            int roughnessMilli) {
+    }
+
     private static List<MeshBatch> buildTexturedPrototypeBatches(
+            BlockState originalState,
             List<BlockTextureSet.Surface> surfaces,
             int[] faceRgbs,
-            int[] overlayRgbs) {
-        PrototypeBatchBuilder[][] grid = new PrototypeBatchBuilder[RenderLayer.values().length][2];
-        List<PrototypeBatchBuilder> ordered = new ArrayList<>(2);
+            int[] overlayRgbs,
+            boolean enhancedMaterials) {
+        if (!enhancedMaterials) {
+            PrototypeBatchBuilder[][] grid = new PrototypeBatchBuilder[RenderLayer.values().length][2];
+            List<PrototypeBatchBuilder> ordered = new ArrayList<>(2);
+            for (int i = 0; i < surfaces.size(); i++) {
+                BlockTextureSet.Surface surface = surfaces.get(i);
+                int layerOrd = surface.layer().ordinal();
+                int shadeIdx = surface.shade() ? 1 : 0;
+                PrototypeBatchBuilder builder = grid[layerOrd][shadeIdx];
+                if (builder == null) {
+                    builder = new PrototypeBatchBuilder(surface.layer(), surface.shade(), 0, 0, 1000);
+                    grid[layerOrd][shadeIdx] = builder;
+                    ordered.add(builder);
+                }
+                builder.addTexturedFace(surface, faceRgbs[i], overlayRgbs[i]);
+            }
+            List<MeshBatch> result = new ArrayList<>(ordered.size());
+            for (PrototypeBatchBuilder builder : ordered) {
+                MeshBatch batch = builder.build();
+                if (batch.vertexCount() > 0 && batch.indexCount() > 0) {
+                    result.add(batch);
+                }
+            }
+            return result;
+        }
+
+        Map<PrototypeBatchKey, PrototypeBatchBuilder> byMaterial = new LinkedHashMap<>();
         for (int i = 0; i < surfaces.size(); i++) {
             BlockTextureSet.Surface surface = surfaces.get(i);
-            int layerOrd = surface.layer().ordinal();
-            int shadeIdx = surface.shade() ? 1 : 0;
-            PrototypeBatchBuilder builder = grid[layerOrd][shadeIdx];
-            if (builder == null) {
-                builder = new PrototypeBatchBuilder(surface.layer(), surface.shade());
-                grid[layerOrd][shadeIdx] = builder;
-                ordered.add(builder);
-            }
+            BlockMaterialClassifier.MaterialProps props =
+                    BlockMaterialClassifier.classifySurface(
+                            originalState, surface.fluid(), surface.emission());
+            PrototypeBatchKey batchKey = new PrototypeBatchKey(
+                    surface.layer(),
+                    true,
+                    props.emissionLevel(),
+                    props.metallicMilli(),
+                    props.roughnessMilli());
+            PrototypeBatchBuilder builder = byMaterial.computeIfAbsent(
+                    batchKey,
+                    k -> new PrototypeBatchBuilder(
+                            k.layer(),
+                            k.shaded(),
+                            k.emissionLevel(),
+                            k.metallicMilli(),
+                            k.roughnessMilli()));
             builder.addTexturedFace(surface, faceRgbs[i], overlayRgbs[i]);
         }
-        List<MeshBatch> result = new ArrayList<>(ordered.size());
-        for (PrototypeBatchBuilder builder : ordered) {
+        List<MeshBatch> result = new ArrayList<>(byMaterial.size());
+        for (PrototypeBatchBuilder builder : byMaterial.values()) {
             MeshBatch batch = builder.build();
             if (batch.vertexCount() > 0 && batch.indexCount() > 0) {
                 result.add(batch);
@@ -638,7 +698,10 @@ final class GltfInstancedExporter {
         return result;
     }
 
-    private static MeshBatch buildSolidCubeBatch(BlockRenderClass classification) {
+    private static MeshBatch buildSolidCubeBatch(
+            BlockState originalState,
+            BlockRenderClass classification,
+            boolean enhancedMaterials) {
         float[] positions = {
                 // WEST (-X)
                 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0,
@@ -669,6 +732,9 @@ final class GltfInstancedExporter {
                 indices[baseI + k] = baseV + FACE_INDICES[k];
             }
         }
+        BlockMaterialClassifier.MaterialProps props = enhancedMaterials
+                ? BlockMaterialClassifier.classify(originalState, 0)
+                : BlockMaterialClassifier.MaterialProps.STANDARD;
         return new MeshBatch(
                 classification.layer(),
                 classification.rgb(),
@@ -676,7 +742,15 @@ final class GltfInstancedExporter {
                 1,
                 positions,
                 normals,
-                indices);
+                indices,
+                new float[0],
+                true,
+                new int[0],
+                new float[0],
+                new int[0],
+                props.emissionLevel(),
+                props.metallicFactor(),
+                props.roughnessFactor());
     }
 
     private static String extractBlockPath(String blockName) {
@@ -999,6 +1073,9 @@ final class GltfInstancedExporter {
     private static final class PrototypeBatchBuilder {
         private final RenderLayer layer;
         private final boolean shaded;
+        private final int emissionLevel;
+        private final int metallicMilli;
+        private final int roughnessMilli;
         private final List<Float> positions = new ArrayList<>();
         private final List<Float> normals = new ArrayList<>();
         private final List<Float> uvs = new ArrayList<>();
@@ -1007,9 +1084,17 @@ final class GltfInstancedExporter {
         private List<Float> overlayUvs;
         private List<Integer> overlayRgb;
 
-        PrototypeBatchBuilder(RenderLayer layer, boolean shaded) {
+        PrototypeBatchBuilder(
+                RenderLayer layer,
+                boolean shaded,
+                int emissionLevel,
+                int metallicMilli,
+                int roughnessMilli) {
             this.layer = layer;
             this.shaded = shaded;
+            this.emissionLevel = emissionLevel;
+            this.metallicMilli = metallicMilli;
+            this.roughnessMilli = roughnessMilli;
         }
 
         void addTexturedFace(BlockTextureSet.Surface surface, int faceRgb, int faceOverlayRgb) {
@@ -1077,7 +1162,10 @@ final class GltfInstancedExporter {
                     shaded,
                     vertexRgb == null ? new int[0] : toIntArray(vertexRgb),
                     overlayUvs == null ? new float[0] : toFloatArray(overlayUvs),
-                    overlayRgb == null ? new int[0] : toIntArray(overlayRgb));
+                    overlayRgb == null ? new int[0] : toIntArray(overlayRgb),
+                    emissionLevel,
+                    metallicMilli / 1000.0f,
+                    roughnessMilli / 1000.0f);
         }
 
         private static float[] toFloatArray(List<Float> list) {

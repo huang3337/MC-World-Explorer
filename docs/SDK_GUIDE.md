@@ -55,7 +55,7 @@ dependencies {
 </dependencies>
 ```
 
-（当前最新已发布远端正式标签为 `v0.8.1`；`0.9.1` 尚未发布远端标签，如需在本地接入包含 glTF 2.0 四档粒度导出、Y 轴高度裁剪与资产级几何选项的 `0.9.1` 构建，可通过下方方式二执行 `publishToMavenLocal` 或通过方式三直接引入 `build/core-0.9.1/sdk-dist/` 离线 JAR。）
+（当前最新已发布远端正式标签为 `v0.8.1`；`0.9.2` 尚未发布远端标签，如需在本地接入包含 glTF 2.0 四档粒度导出、精确三维方块 AABB 裁剪、增强 PBR 与静态自发光材质的 `0.9.2` 构建，可通过下方方式二执行 `publishToMavenLocal` 或通过方式三直接引入 `build/core-0.9.2/sdk-dist/` 离线 JAR。）
 
 ### 方式二：本地构建并发布到本地 Maven 仓库（`~/.m2`）
 
@@ -68,16 +68,16 @@ dependencies {
 随后在目标项目中添加 `mavenLocal()` 与依赖：
 
 ```groovy
-implementation 'com.mcworldexplorer:mc-world-explorer-sdk:0.9.1'
+implementation 'com.mcworldexplorer:mc-world-explorer-sdk:0.9.2'
 ```
 
 ### 方式三：直接使用离线分发 JAR
 
-在仓库根目录执行 `.\gradlew.bat assembleSdkDist` 后，可在 `build/core-0.9.1/sdk-dist/` 获取：
+在仓库根目录执行 `.\gradlew.bat assembleSdkDist` 后，可在 `build/core-0.9.2/sdk-dist/` 获取：
 
-- `mc-world-explorer-sdk-0.9.1.jar`
-- `mc-world-explorer-sdk-0.9.1-sources.jar`
-- `mc-world-explorer-sdk-0.9.1-javadoc.jar`
+- `mc-world-explorer-sdk-0.9.2.jar`
+- `mc-world-explorer-sdk-0.9.2-sources.jar`
+- `mc-world-explorer-sdk-0.9.2-javadoc.jar`
 
 ## 快速开始
 
@@ -147,9 +147,9 @@ public class TexturedObjExample {
 }
 ```
 
-### 3. 纯 Java glTF 2.0（`.glb` / `.gltf`）导出：四档粒度、Y 轴高度裁剪、贴图模式与资产级选项
+### 3. 纯 Java glTF 2.0（`.glb` / `.gltf`）导出：四档粒度、三维 Block AABB 裁剪、增强 PBR 与静态自发光
 
-自 `0.9.0` 起，SDK 提供纯 Java Khronos glTF 2.0 导出器 `GltfSceneExporter`（通过 `SceneExporter.forFormat(SceneExportFormat.GLB)` 或 `SceneExportFormat.GLTF` 获取），并在 `0.9.1` 扩展支持面向 Blender 拆件与材质编辑的四档粒度及全管线 Y 轴高度范围裁剪：
+自 `0.9.0` 起，SDK 提供纯 Java Khronos glTF 2.0 导出器 `GltfSceneExporter`（通过 `SceneExporter.forFormat(SceneExportFormat.GLB)` 或 `SceneExportFormat.GLTF` 获取），在 `0.9.1`–`0.9.2` 扩展支持面向 Blender 拆件与直接渲染的四档粒度、全管线精确三维方块长方体（Block AABB）裁剪及增强 PBR 与静态自发光材质导出：
 
 - **线性顶点色与材质分层**：将逐顶点群系色按 IEC 61966-2-1 sRGB-to-Linear 写入 `COLOR_0`（避免 OBJ 烘焙图集 8192 像素高度上限），双层共面遮罩仅对遮罩三角面在底部追加扩展行合成（不膨胀基础图集），自动映射 `OPAQUE`、`MASK`（`alphaCutoff = 0.5`、`doubleSided = true`）、`BLEND`（`doubleSided = true`）与无光照材质扩展 `KHR_materials_unlit`。
 - **双精度大坐标零相消兼容**：`POSITION` 维持锚点/区块/原型局部浮点坐标，绝对坐标或居中平移量按相对锚点差值计算并写入双精度 `node.translation`（`WORLD`、`ANCHOR`、`CENTERED`），在千万格世界坐标下仍保持亚像素几何精度。
@@ -164,22 +164,26 @@ public class TexturedObjExample {
 
   - `PER_BLOCK_NODES` 节点细节：每个子节点 `extras` 挂载 `blockId`、过滤内部 `__mcwe_*` 键后的非空 `properties`、`worldPosition`（`[worldX, y, worldZ]`）及可选 `biomeTintHex`；相同方块 ID 但不同朝向/群系色/流体形态的实例各自共享对应原型 `meshIndex`，并统一归入同一父分组节点的 `children` 下。父分组空物体统一置于场景底部基准高度（避免向地下原点拉出长关系线），其中在 `ExportOriginMode.CENTERED` 下父分组直接位于原点 `(0, 0, 0)` 且水平与垂直偏移均按 `1m` 整格对齐，便于直接导入 Blender 开启网格吸附进行方块对齐移动。
   - 非 `MERGED_SURFACE` 的三档粒度均依赖原始区块状态与真实邻域数据，需通过 `McWorld.exportScene(...)` 调用（直接向 `GltfSceneExporter.exportScene(snapshot, ...)` 传入时将抛出 `UnsupportedOperationException`）。
-- **Y 轴高度范围裁剪（`[minY, maxY]` 闭区间）**：
-  - 可在 `MeshBuildOptions.Builder` 或 `SceneExportOptions.Builder` 上链式调用 `minY(int)`、`maxY(int)`、`yRange(int, int)`、`clearMinY()`、`clearMaxY()`；若同时传入二者，`McWorld.exportScene(...)` 会自动取区间交集（交集为空或 `minY > maxY` 时立即抛出 `IllegalArgumentException`）。
-  - 配合 `PER_BLOCK_NODES` 导出地面建筑时建议配置 `[minY, maxY]` 跳过地下深层岩块以节省节点数；在 `MERGED_SURFACE` / `PER_BLOCK_TYPE` / `WAVEFRONT_OBJ` 模式下，开启 `capSelectionBoundaries(true)` 会同步封闭 `y == minY` 与 `y == maxY` 的水平上下切面，流体液面计算仍保留真实邻域高度采样。
+- **三维方块长方体裁剪（Block AABB `[minX, maxX] × [minY, maxY] × [minZ, maxZ]` 闭区间）**：
+  - 可在 `MeshBuildOptions.Builder` 或 `SceneExportOptions.Builder` 上链式调用 `minX(long)` / `maxX(long)` / `xRange(long, long)`、`minY(int)` / `maxY(int)` / `yRange(int, int)`、`minZ(long)` / `maxZ(long)` / `zRange(long, long)` 或便捷方法 `blockBox(minX, minY, minZ, maxX, maxY, maxZ)`；若请求与选项同时配置，由 `McWorld.exportScene(...)` 自动取三轴交集（任一轴空交集或与所选区块范围不相交时立即抛出 `IllegalArgumentException`）。
+  - 配合 `PER_BLOCK_NODES` 从单区块或跨区块精确扣出单体建筑时，仅保留盒内非空气方块；在 `MERGED_SURFACE` / `PER_BLOCK_TYPE` / `WAVEFRONT_OBJ` 模式下，开启 `capSelectionBoundaries(true)` 会同步封闭 X/Y/Z 六面切面（包括位于区块内部的切割面），流体液面与模型遮挡仍享有 1 格外部邻域缓冲采样。
+- **静态自发光与增强 PBR 材质配置（`ExportMaterialProfile`）**：
+  - `ExportMaterialProfile.STANDARD`（默认）：与早期 `0.9.0–0.9.1` 输出 100% 一致（`metallicFactor = 0.0`、`roughnessFactor = 1.0`、无自发光与材质扩展）。
+  - `ExportMaterialProfile.ENHANCED_PBR`（通过 `McWorld.exportScene(...)` 启用）：由纯静态分类器 `BlockMaterialClassifier` 与模型面级光照（`light_emission` / `forge_data` / `neoforge_data`）共同驱动，自动区分金属（铁/金/下界合金与按氧化程度分级的铜系列）、光滑/透明（水/冰/玻璃）、宝石矿块与哑光石木材质的 `metallicFactor` / `roughnessFactor`，并为原版静态发光方块（火把、灯笼、萤石、海晶灯、火焰、末地传送门、岩浆及按 `lit` / `charges` / `pickles` / `berries` 条件发光的红石灯、蜡烛、铜灯、重生锚等）与自定义光源模型输出 `emissiveFactor`、同索引 `emissiveTexture` 及标准 **`KHR_materials_emissive_strength`** 扩展（强度默认 `3.0`，支持 `[0.0, 100.0]` 调节，且不污染 `extensionsRequired`）；同时不再对草/花/水面等 `shade=false` 非光源表面附加 `KHR_materials_unlit`，确保在 Blender Cycles/EEVEE 等物理渲染器中正常受光、产生阴影与高光反射。
 - **两种贴图模式（`ExportTextureMode`）**：
   - `BAKED_ATLAS`（默认）：使用 `NEAREST` 采样并保留 `1` 像素拉伸边界的单张图集（`.glb` 内嵌至二进制缓冲，`.gltf` 写出 `{baseName}_atlas.png`）。
   - `SEPARATE_TEXTURES`：从源图集提取无 `1` 像素边界的独立方块贴图与独立合成遮罩贴图，使用 `NEAREST_MIPMAP_LINEAR` 采样器以适配引擎 Mipmapping 与高分辨率材质包；`.gltf` 模式写出至 `textures/<namespace>/<path>.png` 相对目录，`.glb` 模式以多段 `image/png` `bufferView` 内嵌。
 - **资产级几何选项与元数据清单**：
-  - `capSelectionBoundaries(true)`：强制保留选区四周 X/Z 及上下 `minY`/`maxY` 边界切面，使相邻分块导出的资产可无缝拼合或封闭截面。
+  - `capSelectionBoundaries(true)`：强制保留选区及三维裁剪盒 X/Y/Z 六面切面，使相邻分块或局部抠出的建筑体可封闭截面。
   - `solidLeaves(true)`：将原版及标准 Mod 树叶（`*_leaves`）转为不透明暗底实心并剔除树冠内部冗余面。
   - `excludedBlockIds(...)`：在读取与邻域剔除阶段过滤指定方块（如水体、基岩或隐形辅助方块），自动露出被遮挡的内壁面。
-  - `writeMetadataSidecar(true)`：同事务写出 `{baseName}.export.json`（`schemaVersion = 1`），记录选区范围、`originOffset` 平移向量（满足 `exportedPos = worldPos + originOffset`）、`options`（含已配置的 `minY` 与 `maxY`）、相对文件清单、警告汇总及统计信息（`PER_BLOCK_INSTANCED` 输出 `prototypeCount` 与 `instanceCount`；`PER_BLOCK_NODES` 额外输出 `groupCount`）。
+  - `writeMetadataSidecar(true)`：同事务写出 `{baseName}.export.json`（`schemaVersion = 1`），记录选区范围、`originOffset` 平移向量（满足 `exportedPos = worldPos + originOffset`）、`options`（含 `materialProfile`、`emissiveStrength` 及已配置的 `minX..maxZ`）、相对文件清单、警告汇总及统计信息（`ENHANCED_PBR` 额外输出 `emissiveMaterialCount`；`PER_BLOCK_INSTANCED` 输出 `prototypeCount` 与 `instanceCount`；`PER_BLOCK_NODES` 额外输出 `groupCount`）。
   - 可传入 `SceneExportProgress` 监听 `LOADING_CHUNKS`、`PREPARING_TEXTURES`、`BUILDING_MESH`、`WRITING_EXPORT`、`COMMITTING` 各阶段进度。
 
 ```java
 import com.mcworldexplorer.preview.WorldDimension;
 import com.mcworldexplorer.sdk.ExportGranularity;
+import com.mcworldexplorer.sdk.ExportMaterialProfile;
 import com.mcworldexplorer.sdk.ExportOriginMode;
 import com.mcworldexplorer.sdk.ExportTextureMode;
 import com.mcworldexplorer.sdk.McWorld;
@@ -202,12 +206,14 @@ public class GltfExportExample {
                 .clientJar(Path.of("path/to/1.21.5.jar"), "1.21.5")
                 .build();
 
-        // 示例 A：Blender 拆件工作流（逐方块独立节点 + 完整内部方块 + Y 轴裁剪避开地下岩层）
+        // 示例 A：Blender 拆件工作流（逐方块独立节点 + 精确三维 Block AABB 局部扣取 + 增强 PBR 自发光）
         SceneExportOptions nodesOptions = SceneExportOptions.builder()
                 .originMode(ExportOriginMode.CENTERED)
                 .granularity(ExportGranularity.PER_BLOCK_NODES)
                 .textureMode(ExportTextureMode.BAKED_ATLAS)
-                .yRange(60, 140)
+                .materialProfile(ExportMaterialProfile.ENHANCED_PBR)
+                .emissiveStrength(4.0)
+                .blockBox(4, 64, 4, 24, 90, 24)
                 .writeMetadataSidecar(true)
                 .build();
 
@@ -220,11 +226,13 @@ public class GltfExportExample {
                 (stage, completed, total, message) ->
                         System.out.printf("[%s %d/%d] %s%n", stage, completed, total, message));
 
-        // 示例 B：按方块类型分节点合批 + 独立贴图目录 + 边界封口 + 树叶实心化
+        // 示例 B：按方块类型分节点合批 + 独立贴图目录 + 六面边界封口 + 增强 PBR 材质
         SceneExportOptions typeOptions = SceneExportOptions.builder()
                 .originMode(ExportOriginMode.ANCHOR)
                 .granularity(ExportGranularity.PER_BLOCK_TYPE)
                 .textureMode(ExportTextureMode.SEPARATE_TEXTURES)
+                .materialProfile(ExportMaterialProfile.ENHANCED_PBR)
+                .emissiveStrength(3.0)
                 .capSelectionBoundaries(true)
                 .solidLeaves(true)
                 .yRange(60, 140)
@@ -260,7 +268,7 @@ public class GltfExportExample {
 }
 ```
 
-> 注：`WavefrontObjExporter` 已完整支持 `ExportOriginMode`（`ANCHOR`/`CENTERED`/`WORLD`）、`minY`/`maxY` 高度区间裁剪、`capSelectionBoundaries`、`solidLeaves`、`excludedBlockIds`、`writeMetadataSidecar` 与 `SceneExportProgress`；仅在传入非 `MERGED_SURFACE` 粒度（`PER_BLOCK_TYPE`、`PER_BLOCK_NODES`、`PER_BLOCK_INSTANCED`）或 `ExportTextureMode.SEPARATE_TEXTURES` 时会立即抛出 `UnsupportedOperationException`（fail-fast），避免静默忽略配置。
+> 注：`WavefrontObjExporter` 已完整支持 `ExportOriginMode`（`ANCHOR`/`CENTERED`/`WORLD`）、`[minX, maxX] × [minY, maxY] × [minZ, maxZ]` 精确三维裁剪、`capSelectionBoundaries`、`solidLeaves`、`excludedBlockIds`、`writeMetadataSidecar` 与 `SceneExportProgress`；在传入非 `MERGED_SURFACE` 粒度、`ExportTextureMode.SEPARATE_TEXTURES` 或非 `ExportMaterialProfile.STANDARD` 材质配置时会立即抛出 `UnsupportedOperationException`（fail-fast），避免静默忽略配置。
 
 ### 4. 无头二维地图 PNG 导出
 

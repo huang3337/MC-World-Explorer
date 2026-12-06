@@ -139,7 +139,8 @@ final class ExportMetadataWriter {
                 materialCount,
                 textured,
                 worldContext,
-                null);
+                null,
+                0);
     }
 
     static void write(
@@ -156,7 +157,8 @@ final class ExportMetadataWriter {
             int materialCount,
             boolean textured,
             WorldContext worldContext,
-            InstancedStats instancedStats) throws IOException {
+            InstancedStats instancedStats,
+            int emissiveMaterialCount) throws IOException {
         Objects.requireNonNull(stagedMetadataFile, "stagedMetadataFile");
         Objects.requireNonNull(outputDirectory, "outputDirectory");
         Objects.requireNonNull(format, "format");
@@ -188,7 +190,7 @@ final class ExportMetadataWriter {
         root.put("selection", buildSelection(summary));
         root.put("coordinateSystem", buildCoordinateSystem(summary, options.originMode(), options.granularity(), originOffset));
         root.put("options", buildOptions(options));
-        root.put("statistics", buildStatistics(summary, options, vertexCount, faceCount, materialCount, textured, instancedStats));
+        root.put("statistics", buildStatistics(summary, options, vertexCount, faceCount, materialCount, textured, instancedStats, emissiveMaterialCount));
         root.put("files", buildFiles(outputDirectory, primaryFile, auxiliaryFiles));
         root.put("warningsSummary", summary.warningsSummary());
 
@@ -278,14 +280,30 @@ final class ExportMetadataWriter {
         map.put("originMode", options.originMode().name());
         map.put("granularity", options.granularity().name());
         map.put("textureMode", options.textureMode().name());
+        map.put("materialProfile", options.materialProfile().name());
+        if (options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR) {
+            map.put("emissiveStrength", options.emissiveStrength());
+        }
         map.put("capSelectionBoundaries", options.capSelectionBoundaries());
         map.put("solidLeaves", options.solidLeaves());
         map.put("excludedBlockIds", List.copyOf(options.excludedBlockIds()));
+        if (options.minX().isPresent()) {
+            map.put("minX", options.minX().getAsLong());
+        }
+        if (options.maxX().isPresent()) {
+            map.put("maxX", options.maxX().getAsLong());
+        }
         if (options.minY().isPresent()) {
             map.put("minY", options.minY().getAsInt());
         }
         if (options.maxY().isPresent()) {
             map.put("maxY", options.maxY().getAsInt());
+        }
+        if (options.minZ().isPresent()) {
+            map.put("minZ", options.minZ().getAsLong());
+        }
+        if (options.maxZ().isPresent()) {
+            map.put("maxZ", options.maxZ().getAsLong());
         }
         return map;
     }
@@ -297,7 +315,8 @@ final class ExportMetadataWriter {
             int faceCount,
             int materialCount,
             boolean textured,
-            InstancedStats instancedStats) {
+            InstancedStats instancedStats,
+            int emissiveMaterialCount) {
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("blockCount", summary.blockCount());
         stats.put("vertexCount", vertexCount);
@@ -305,6 +324,9 @@ final class ExportMetadataWriter {
         stats.put("materialCount", materialCount);
         stats.put("textured", textured);
         stats.put("warningCount", summary.totalWarningCount());
+        if (options.materialProfile() == ExportMaterialProfile.ENHANCED_PBR) {
+            stats.put("emissiveMaterialCount", emissiveMaterialCount);
+        }
         if ((options.granularity() == ExportGranularity.PER_BLOCK_INSTANCED
                 || options.granularity() == ExportGranularity.PER_BLOCK_NODES)
                 && instancedStats != null) {

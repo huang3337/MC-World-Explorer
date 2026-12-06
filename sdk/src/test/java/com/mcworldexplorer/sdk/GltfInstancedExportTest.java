@@ -369,6 +369,86 @@ class GltfInstancedExportTest {
         assertEquals(24_576L, meta.getAsJsonObject("statistics").get("instanceCount").getAsLong());
     }
 
+    @Test
+    void crossChunkBlockBoxClipsInstancedExportAndBypassesOverLimit() throws Exception {
+        // Cross-chunk structure across (0,0) and (1,0), plus unrelated chunk (2,0)
+        Path worldDir = tempDir.resolve("cross_aabb_inst_world");
+        Files.createDirectories(worldDir.resolve("region"));
+        writeLevelDat(worldDir, "Cross AABB Instanced World");
+        Path region = worldDir.resolve("region/r.0.0.mca");
+
+        Map<Integer, Map.Entry<String, Map<String, String>>> c0 = new LinkedHashMap<>();
+        Map<Integer, Map.Entry<String, Map<String, String>>> c1 = new LinkedHashMap<>();
+        for (int y = 0; y <= 2; y++) {
+            for (int z = 7; z <= 9; z++) {
+                for (int wx = 14; wx <= 17; wx++) {
+                    if (wx < 16) {
+                        c0.put(blockIndex(wx, y, z), Map.entry("minecraft:stone", Map.of()));
+                    } else {
+                        c1.put(blockIndex(wx - 16, y, z), Map.entry("minecraft:stone", Map.of()));
+                    }
+                }
+            }
+        }
+        c0.put(blockIndex(2, 0, 2), Map.entry("minecraft:oak_stairs", Map.of("facing", "north")));
+        writeBlocksInSection(region, 0, 0, 0, 0, 4, "fixture:plains_like", c0, List.of());
+        writeBlocksInSection(region, 1, 0, 1, 0, 4, "fixture:plains_like", c1, List.of());
+        writeBlocksInSection(region, 2, 0, 2, 0, 4, "fixture:plains_like",
+                Map.of(blockIndex(4, 0, 4), Map.entry("minecraft:grass_block", Map.of())), List.of());
+
+        McWorld world = WorldExplorerSdk.openWorld(worldDir);
+        SceneBuildRequest req = SceneBuildRequest.builder(ChunkRectangle.target(0, 0, 2, 0)).build();
+        SceneExportOptions boxOpts = SceneExportOptions.builder()
+                .granularity(ExportGranularity.PER_BLOCK_INSTANCED)
+                .blockBox(15L, 64, 7L, 16L, 65, 8L) // 2 x 2 x 2 = 8 blocks across chunks (0,0) & (1,0)
+                .writeMetadataSidecar(true)
+                .build();
+        SceneExportResult res = world.exportScene(
+                req, tempDir.resolve("cross_inst_out"), "cross_inst", GltfSceneExporter.glb(), boxOpts);
+        ParsedGltf parsed = parseGlb(Files.readAllBytes(res.primaryFile()));
+        verifyInstancingContract(parsed.json(), parsed.bin(), 8L);
+
+        JsonObject stoneNode = findSingleNodeByBlockId(parsed.json(), "minecraft:stone");
+        JsonArray worldPos = stoneNode.getAsJsonObject("extras").getAsJsonArray("worldPositions");
+        assertEquals(24, worldPos.size());
+        for (int i = 0; i < worldPos.size(); i += 3) {
+            long wx = worldPos.get(i).getAsLong();
+            long wy = worldPos.get(i + 1).getAsLong();
+            long wz = worldPos.get(i + 2).getAsLong();
+            assertTrue(wx >= 15L && wx <= 16L);
+            assertTrue(wy >= 64L && wy <= 65L);
+            assertTrue(wz >= 7L && wz <= 8L);
+        }
+
+        JsonObject meta = JsonParser.parseString(
+                Files.readString(res.metadataFile().orElseThrow(), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(2, meta.getAsJsonObject("selection").get("chunkCount").getAsInt());
+        assertEquals(15L, meta.getAsJsonObject("options").get("minX").getAsLong());
+        assertEquals(16L, meta.getAsJsonObject("options").get("maxX").getAsLong());
+        assertEquals(7L, meta.getAsJsonObject("options").get("minZ").getAsLong());
+        assertEquals(8L, meta.getAsJsonObject("options").get("maxZ").getAsLong());
+
+        // Over-limit world (270,336 blocks > 250,000) succeeds when cropped via cross-chunk blockBox to 64 blocks
+        Path hugeWorldDir = tempDir.resolve("huge_aabb_inst_world");
+        Files.createDirectories(hugeWorldDir.resolve("region"));
+        writeLevelDat(hugeWorldDir, "Huge AABB Instanced World");
+        Path hugeRegion = hugeWorldDir.resolve("region/r.0.0.mca");
+        for (int cx = 0; cx < 3; cx++) {
+            writeUniformSectionsChunk(hugeRegion, cx, 0, "minecraft:stone", -4, 17);
+        }
+        McWorld hugeWorld = WorldExplorerSdk.openWorld(hugeWorldDir);
+        SceneBuildRequest hugeReq = SceneBuildRequest.builder(ChunkRectangle.target(0, 0, 2, 0)).build();
+        SceneExportOptions hugeBoxOpts = SceneExportOptions.builder()
+                .granularity(ExportGranularity.PER_BLOCK_INSTANCED)
+                .blockBox(14L, 0, 6L, 17L, 3, 9L)
+                .writeMetadataSidecar(true)
+                .build();
+        SceneExportResult hugeBoxRes = hugeWorld.exportScene(
+                hugeReq, tempDir.resolve("huge_cropped_inst"), "cropped_inst", GltfSceneExporter.glb(), hugeBoxOpts);
+        ParsedGltf hugeParsed = parseGlb(Files.readAllBytes(hugeBoxRes.primaryFile()));
+        verifyInstancingContract(hugeParsed.json(), hugeParsed.bin(), 64L);
+    }
+
     private static void verifyInstancingContract(JsonObject root, byte[] bin, long expectedTotalInstances) {
         assertEquals("2.0", root.getAsJsonObject("asset").get("version").getAsString());
         assertFalse(root.has("extensionsRequired"));

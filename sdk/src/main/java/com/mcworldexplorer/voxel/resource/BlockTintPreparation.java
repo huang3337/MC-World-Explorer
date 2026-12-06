@@ -105,25 +105,31 @@ final class BlockTintPreparation {
         Map<BlockState, Set<String>> recordedDetails = new HashMap<>();
         var target = area.target();
         for (var coordinate : area.results().keySet()) {
-            if (!target.contains(coordinate)) continue;
+            if (!target.contains(coordinate) || !buildOptions.intersectsChunk(coordinate.x(), coordinate.z())) continue;
             var loaded = area.result(coordinate);
             if (loaded.chunk() == null) continue;
+            long originX = Math.multiplyExact((long) coordinate.x(), 16L);
+            long originZ = Math.multiplyExact((long) coordinate.z(), 16L);
             try {
                 for (var section : loaded.chunk().sections()) {
                     int sectionBaseY = Math.multiplyExact(section.sectionY(), 16);
-                    if (!buildOptions.intersectsSection(sectionBaseY, Math.addExact(sectionBaseY, 15))) continue;
+                    if (!buildOptions.intersectsSection(coordinate.x(), sectionBaseY, Math.addExact(sectionBaseY, 15), coordinate.z())) continue;
                     if (!section.containsAny(contextual)) continue;
                     for (int y = 0; y < 16; y++) {
                         if (cancel.isCancelled() || Thread.currentThread().isInterrupted())
                             throw new java.util.concurrent.CancellationException("颜色准备已取消");
                         int wy = Math.addExact(sectionBaseY, y);
                         if (!buildOptions.includesY(wy)) continue;
-                        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                            var physical = section.blockState(x, y, z);
-                            if (!contextual.contains(physical.name())) continue;
-                            long wx = (long) coordinate.x() * 16 + x, wz = (long) coordinate.z() * 16 + z;
+                        for (int z = 0; z < 16; z++) {
+                            long wz = originZ + z;
+                            if (!buildOptions.includesZ(wz)) continue;
+                            for (int x = 0; x < 16; x++) {
+                                long wx = originX + x;
+                                if (!buildOptions.includesX(wx)) continue;
+                                var physical = section.blockState(x, y, z);
+                                if (!contextual.contains(physical.name())) continue;
 
-                            var state = BlockTextureSet.visualState(physical, loaded.chunk().blockEntity(wx, wy, wz).orElse(null));
+                                var state = BlockTextureSet.visualState(physical, loaded.chunk().blockEntity(wx, wy, wz).orElse(null));
                             state = weighted.state(state, wx, wy, wz);
                             var context = new ModelBlockContext(area, new ModelBlockContext.Position(wx, wy, wz), cancel);
                             var dependency = dependencies.get(state);
@@ -146,6 +152,7 @@ final class BlockTintPreparation {
                                 if (recordedDetails.computeIfAbsent(state, ignored -> new HashSet<>()).add(overflow)) {
                                     note(source, state, overflow);
                                 }
+                            }
                             }
                         }
                     }

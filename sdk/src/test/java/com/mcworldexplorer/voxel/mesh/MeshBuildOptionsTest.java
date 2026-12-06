@@ -528,6 +528,197 @@ class MeshBuildOptionsTest {
         assertEquals(mesh60to62Uncapped.faceCount() + 2, mesh60to62Capped.faceCount());
     }
 
+    @Test
+    void validatesThreeAxisBoxConstructorsHelpersAndLargeCoordinates() {
+        MeshBuildOptions defaults = MeshBuildOptions.defaults();
+        assertTrue(defaults.minX().isEmpty());
+        assertTrue(defaults.maxX().isEmpty());
+        assertTrue(defaults.minZ().isEmpty());
+        assertTrue(defaults.maxZ().isEmpty());
+        assertTrue(defaults.includesX(Long.MIN_VALUE));
+        assertTrue(defaults.includesZ(Long.MAX_VALUE));
+        assertTrue(defaults.includesBlock(16_000_005L, 64, -16_000_005L));
+        assertTrue(defaults.intersectsChunk(1_000_000, -1_000_000));
+        assertTrue(defaults.intersectsSection(1_000_000, -64, 319, -1_000_000));
+
+        MeshBuildOptions legacyThreeArg = new MeshBuildOptions(true, false, Set.of("minecraft:water"));
+        MeshBuildOptions legacyFiveArg = new MeshBuildOptions(true, false, Set.of("minecraft:water"), 10, 20);
+        MeshBuildOptions fullEquivalent = new MeshBuildOptions(
+                true, false, Set.of("minecraft:water"), null, null, 10, 20, null, null);
+        assertTrue(legacyThreeArg.minX().isEmpty());
+        assertEquals(legacyFiveArg, fullEquivalent);
+        assertEquals(legacyFiveArg.hashCode(), fullEquivalent.hashCode());
+
+        // Million-level coordinates (chunk 1_000_000 covers X=[16_000_000..16_000_015])
+        MeshBuildOptions millionBox = MeshBuildOptions.builder()
+                .blockBox(16_000_002L, -10, -16_000_010L, 16_000_018L, 20, -15_999_990L)
+                .build();
+        assertEquals(16_000_002L, millionBox.minX().orElseThrow());
+        assertEquals(16_000_018L, millionBox.maxX().orElseThrow());
+        assertEquals(-10, millionBox.minY().orElseThrow());
+        assertEquals(20, millionBox.maxY().orElseThrow());
+        assertEquals(-16_000_010L, millionBox.minZ().orElseThrow());
+        assertEquals(-15_999_990L, millionBox.maxZ().orElseThrow());
+
+        assertFalse(millionBox.includesBlock(16_000_001L, 0, -16_000_000L));
+        assertTrue(millionBox.includesBlock(16_000_002L, -10, -16_000_010L));
+        assertTrue(millionBox.includesBlock(16_000_018L, 20, -15_999_990L));
+        assertFalse(millionBox.includesBlock(16_000_019L, 0, -16_000_000L));
+        assertFalse(millionBox.includesBlock(16_000_010L, 21, -16_000_000L));
+        assertFalse(millionBox.includesBlock(16_000_010L, 0, -15_999_989L));
+
+        assertFalse(millionBox.intersectsChunk(999_999, -1_000_000));
+        assertTrue(millionBox.intersectsChunk(1_000_000, -1_000_001));
+        assertTrue(millionBox.intersectsChunk(1_000_001, -1_000_000));
+        assertFalse(millionBox.intersectsChunk(1_000_002, -1_000_000));
+        assertFalse(millionBox.intersectsChunk(1_000_000, -999_999));
+
+        assertTrue(millionBox.intersectsSection(1_000_000, -16, -1, -1_000_000));
+        assertFalse(millionBox.intersectsSection(1_000_000, -32, -17, -1_000_000));
+        assertFalse(millionBox.intersectsSection(1_000_002, 0, 15, -1_000_000));
+
+        assertTrue(millionBox.intersectsChunkRange(ChunkRectangle.target(999_999, -1_000_002, 1_000_000, -1_000_001)));
+        assertFalse(millionBox.intersectsChunkRange(ChunkRectangle.target(999_998, -1_000_002, 999_999, -1_000_001)));
+
+        // Long extreme boundary tests
+        MeshBuildOptions extremeMinMax = MeshBuildOptions.builder()
+                .xRange(Long.MIN_VALUE, Long.MAX_VALUE)
+                .zRange(Long.MIN_VALUE, Long.MAX_VALUE)
+                .build();
+        assertTrue(extremeMinMax.includesX(Long.MIN_VALUE));
+        assertTrue(extremeMinMax.includesX(Long.MAX_VALUE));
+        assertTrue(extremeMinMax.intersectsChunk(Integer.MIN_VALUE / 16, Integer.MAX_VALUE / 16));
+
+        // clearMinX/MaxX/MinZ/MaxZ
+        MeshBuildOptions cleared = MeshBuildOptions.builder()
+                .xRange(10L, 20L)
+                .zRange(-5L, 5L)
+                .clearMinX()
+                .clearMaxZ()
+                .build();
+        assertTrue(cleared.minX().isEmpty());
+        assertEquals(20L, cleared.maxX().orElseThrow());
+        assertEquals(-5L, cleared.minZ().orElseThrow());
+        assertTrue(cleared.maxZ().isEmpty());
+        assertTrue(cleared.includesBlock(-1_000_000L, 0, 1_000_000L));
+        assertFalse(cleared.includesBlock(21L, 0, 0L));
+        assertFalse(cleared.includesBlock(0L, 0, -6L));
+
+        // Validation failures on X/Y/Z and atomic blockBox failure check
+        assertThrows(IllegalArgumentException.class,
+                () -> new MeshBuildOptions(false, false, Set.of(), 5L, 4L, null, null, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new MeshBuildOptions(false, false, Set.of(), null, null, null, null, 5L, 4L));
+        assertThrows(IllegalArgumentException.class, () -> MeshBuildOptions.builder().xRange(10L, 9L));
+        assertThrows(IllegalArgumentException.class, () -> MeshBuildOptions.builder().zRange(10L, 9L));
+        assertThrows(IllegalArgumentException.class, () -> MeshBuildOptions.builder().minX(10L).maxX(9L).build());
+        assertThrows(IllegalArgumentException.class, () -> MeshBuildOptions.builder().minZ(10L).maxZ(9L).build());
+
+        MeshBuildOptions.Builder partialBuilder = MeshBuildOptions.builder().xRange(1L, 2L).yRange(3, 4).zRange(5L, 6L);
+        assertThrows(IllegalArgumentException.class, () -> partialBuilder.blockBox(10L, 0, 0L, 20L, 5, -1L));
+        MeshBuildOptions untouched = partialBuilder.build();
+        assertEquals(1L, untouched.minX().orElseThrow());
+        assertEquals(2L, untouched.maxX().orElseThrow());
+        assertEquals(5L, untouched.minZ().orElseThrow());
+        assertEquals(6L, untouched.maxZ().orElseThrow());
+        assertTrue(untouched.toString().contains("minX=1"));
+        assertTrue(untouched.toString().contains("maxZ=6"));
+    }
+
+    @Test
+    void threeDimensionalBoxClipsSolidTexturedAndFluidBlocksWithOneBlockCollectBuffer() throws Exception {
+        ChunkCoordinate target = new ChunkCoordinate(0, 0);
+        ChunkCoordinate outsideTarget = new ChunkCoordinate(1, 0);
+        ChunkRectangle rect = ChunkRectangle.target(0, 0, 1, 0);
+
+        // Build a 3x3x3 stone core at [4..6] x [4..6] x [4..6] completely surrounded by bedrock at [3..7]^3 shell,
+        // plus a distant gold_block at (12, 4, 12) and a block in chunk (1,0).
+        Map<Integer, BlockState> sec0 = new LinkedHashMap<>();
+        for (int y = 3; y <= 7; y++) {
+            for (int z = 3; z <= 7; z++) {
+                for (int x = 3; x <= 7; x++) {
+                    boolean inCore = x >= 4 && x <= 6 && y >= 4 && y <= 6 && z >= 4 && z <= 6;
+                    sec0.put(index(x, y, z), state(inCore ? "minecraft:stone" : "minecraft:bedrock"));
+                }
+            }
+        }
+        sec0.put(index(12, 4, 12), state("minecraft:gold_block"));
+        VoxelChunk c0 = chunk(0, 0, sec0);
+        VoxelChunk c1 = chunk(1, 0, Map.of(index(2, 4, 2), state("minecraft:oak_planks")));
+        VoxelAreaLoadResult area = area(rect, Map.of(
+                target, ChunkLoadResult.success(target, c0, 0, 0),
+                outsideTarget, ChunkLoadResult.success(outsideTarget, c1, 0, 0)));
+
+        MeshBuildOptions uncappedBox = MeshBuildOptions.builder().blockBox(4L, 4, 4L, 6L, 6, 6L).build();
+        MeshBuildOptions cappedBox = MeshBuildOptions.builder()
+                .blockBox(4L, 4, 4L, 6L, 6, 6L)
+                .capSelectionBoundaries(true)
+                .build();
+
+        // 1. Solid mode: uncapped is occluded on all 6 faces by bedrock shell; capped seals all 6 cut planes (6 * 9 = 54 faces)
+        ChunkMeshSnapshot uncappedSolid = new ChunkMesher(null, uncappedBox).build(area, target, CancellationSignal.NONE);
+        ChunkMeshSnapshot cappedSolid = new ChunkMesher(null, cappedBox).build(area, target, CancellationSignal.NONE);
+        assertEquals(27, uncappedSolid.blockCount());
+        assertEquals(0, uncappedSolid.faceCount());
+        assertEquals(27, cappedSolid.blockCount());
+        assertEquals(54, cappedSolid.faceCount());
+        assertEquals(4.0, cappedSolid.bounds().minX(), 1e-6);
+        assertEquals(7.0, cappedSolid.bounds().maxX(), 1e-6);
+        assertEquals(4.0, cappedSolid.bounds().minZ(), 1e-6);
+        assertEquals(7.0, cappedSolid.bounds().maxZ(), 1e-6);
+
+        // Non-intersecting chunk returns empty snapshot immediately
+        ChunkMeshSnapshot skippedChunk = new ChunkMesher(null, cappedBox).build(area, outsideTarget, CancellationSignal.NONE);
+        assertEquals(0, skippedChunk.blockCount());
+        assertEquals(0, skippedChunk.faceCount());
+
+        // 2. Textured mode: 1-block buffer loads bedrock at [3..7] for occlusion, skips gold_block & oak_planks
+        BlockResourceSource source = multiLayerSource();
+        BlockTextureSet tex = BlockTextureSet.load(
+                source, area, CancellationSignal.NONE, ModelRuleRegistry.defaults(),
+                BlockTextureSet.PreparationProgress.NONE, uncappedBox);
+        assertNotNull(tex.surfaces(state("minecraft:stone")));
+        assertNotNull(tex.surfaces(state("minecraft:bedrock")));
+        assertNull(tex.surfaces(state("minecraft:gold_block")));
+        assertNull(tex.surfaces(state("minecraft:oak_planks")));
+
+        ChunkMeshSnapshot uncappedTex = new ChunkMesher(tex, uncappedBox).build(area, target, CancellationSignal.NONE);
+        ChunkMeshSnapshot cappedTex = new ChunkMesher(tex, cappedBox).build(area, target, CancellationSignal.NONE);
+        assertEquals(0, uncappedTex.faceCount());
+        assertEquals(54, cappedTex.faceCount());
+
+        // Saturating Long.MIN_VALUE / Long.MAX_VALUE collect buffer does not overflow
+        MeshBuildOptions extremeCollectOpts = MeshBuildOptions.builder()
+                .xRange(Long.MIN_VALUE, Long.MAX_VALUE)
+                .zRange(Long.MIN_VALUE, Long.MAX_VALUE)
+                .build();
+        BlockTextureSet extremeTex = BlockTextureSet.load(
+                source, area, CancellationSignal.NONE, ModelRuleRegistry.defaults(),
+                BlockTextureSet.PreparationProgress.NONE, extremeCollectOpts);
+        assertNotNull(extremeTex.surfaces(state("minecraft:gold_block")));
+
+        // 3. Fluid X/Z clipping preserves real-world surface height and caps X cut face
+        Map<Integer, BlockState> fluidSec = new LinkedHashMap<>();
+        fluidSec.put(index(4, 10, 4), new BlockState("minecraft:water", Map.of("level", "0")));
+        fluidSec.put(index(5, 10, 4), new BlockState("minecraft:water", Map.of("level", "0")));
+        VoxelChunk fluidChunk = new VoxelChunk(0, 0, List.of(section(3, fluidSec))); // Y=58
+        ChunkRectangle singleRect = ChunkRectangle.target(0, 0, 0, 0);
+        VoxelAreaLoadResult fluidArea = area(singleRect, Map.of(target, ChunkLoadResult.success(target, fluidChunk, 0, 0)));
+        BlockResourceSource fluidSource = fluidAndStoneSource();
+
+        MeshBuildOptions xWaterUncapped = MeshBuildOptions.builder().blockBox(4L, 58, 4L, 4L, 58, 4L).build();
+        MeshBuildOptions xWaterCapped = MeshBuildOptions.builder().blockBox(4L, 58, 4L, 4L, 58, 4L).capSelectionBoundaries(true).build();
+        BlockTextureSet fluidTex = BlockTextureSet.load(
+                fluidSource, fluidArea, CancellationSignal.NONE, ModelRuleRegistry.defaults(),
+                BlockTextureSet.PreparationProgress.NONE, xWaterUncapped);
+        ChunkMeshSnapshot waterUncappedMesh = new ChunkMesher(fluidTex, xWaterUncapped).build(fluidArea, target, CancellationSignal.NONE);
+        ChunkMeshSnapshot waterCappedMesh = new ChunkMesher(fluidTex, xWaterCapped).build(fluidArea, target, CancellationSignal.NONE);
+        assertEquals(1, waterUncappedMesh.blockCount());
+        assertEquals(waterUncappedMesh.faceCount() + 1, waterCappedMesh.faceCount(),
+                "Capping must expose east face at X=4 cut plane against adjacent X=5 water");
+        assertTrue(waterUncappedMesh.bounds().maxY() > 58.5 && waterUncappedMesh.bounds().maxY() < 58.9);
+    }
+
     private static BlockResourceSource inMemorySource(Map<String, byte[]> entries) {
         return new BlockResourceSource() {
             @Override

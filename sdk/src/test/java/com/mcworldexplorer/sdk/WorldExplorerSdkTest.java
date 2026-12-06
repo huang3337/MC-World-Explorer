@@ -37,7 +37,7 @@ class WorldExplorerSdkTest {
     void versionReturnsCurrentBuildVersion() {
         String version = WorldExplorerSdk.version();
         assertNotNull(version);
-        assertEquals("0.9.1", version);
+        assertEquals("0.9.2", version);
     }
 
     @Test

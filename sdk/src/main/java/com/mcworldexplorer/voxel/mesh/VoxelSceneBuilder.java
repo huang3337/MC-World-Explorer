@@ -59,6 +59,12 @@ public final class VoxelSceneBuilder {
                         coordinate, load.status(), ++completed, coordinates.size());
                 continue;
             }
+            if (!buildOptions.intersectsChunk(coordinate.x(), coordinate.z())) {
+                statuses.put(coordinate, load.status());
+                monitor.onChunkCompleted(
+                        coordinate, load.status(), ++completed, coordinates.size());
+                continue;
+            }
             if (cancellation.isCancelled() || Thread.currentThread().isInterrupted()) {
                 statuses.put(coordinate, ChunkLoadStatus.CANCELLED);
                 cancelled = true;

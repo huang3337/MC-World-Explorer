@@ -30,7 +30,7 @@ public final class WorldExplorerSdk {
     /**
      * Returns the current SDK build version read from {@code /mcwe-build.properties}.
      *
-     * @return non-blank semantic version string such as {@code "0.9.1"}
+     * @return non-blank semantic version string such as {@code "0.9.2"}
      */
     public static String version() {
         try (InputStream stream = WorldExplorerSdk.class.getResourceAsStream(BUILD_METADATA_RESOURCE)) {

@@ -127,6 +127,11 @@ public final class WavefrontObjExporter implements SceneExporter {
                     "ExportTextureMode." + options.textureMode()
                             + " is not supported by WavefrontObjExporter");
         }
+        if (options.materialProfile() != ExportMaterialProfile.STANDARD) {
+            throw new UnsupportedOperationException(
+                    "ExportMaterialProfile." + options.materialProfile()
+                            + " is not supported by WavefrontObjExporter");
+        }
     }
 
     @Override
